@@ -1,0 +1,109 @@
+# 區網快傳 LAN DROP
+
+讓 **Mac 或 Windows 電腦當分享主機**。在主機的網頁選檔、拖入檔案，或貼上檔案／資料夾路徑，產生區網下載網址與 QR Code。相同 Wi-Fi／區網的手機、平板或電腦掃碼下載，不需要安裝接收端 App。
+
+介面與 QR Code 不使用外部 CDN；首次安裝套件後，即可在沒有網際網路的區網使用。
+
+## Mac 當主機
+
+### 從 Git clone 執行
+
+先安裝 Python 3.10 以上版本，在 Mac 終端機執行：
+
+```bash
+git clone <倉庫網址> lan_file_share
+cd lan_file_share
+./start.command
+```
+
+啟動檔會自動建立 Mac 專用虛擬環境、安裝套件並開啟管理網頁。第一次安裝需要網際網路，之後可離線使用區網分享。Git 已記錄啟動檔的執行權限；也可以用 `bash start.command` 啟動。
+
+更新已 clone 的版本：先在原本的程式視窗按 `Control+C`，再執行 `git pull --ff-only` 與 `./start.command`。
+
+### 從 ZIP 執行
+
+1. 將 `lan_file_share_mac.zip` 搬到 Mac 並解壓縮。需要 Python 3.10 以上版本；沒有安裝時，可從 [Python 官方網站](https://www.python.org/downloads/macos/) 安裝。
+2. 雙擊 `start.command`。首次啟動會建立獨立的 `.venv-mac` 並安裝 QR Code 套件，需要網際網路。
+3. 如果提示沒有執行權限，開啟「終端機」，輸入 `bash `（包含後方空白），將 `start.command` 拖入終端機，再按 Enter 執行。也可在專案資料夾執行 `chmod +x start.command`，之後再雙擊。
+4. 瀏覽器會開啟 `http://127.0.0.1:8765`，這是主機管理頁。如果沒有自動開啟，手動輸入此網址。
+5. 加入檔案後，讓手機掃描產生的 QR Code。手機應開啟 `http://Mac的區網IP:8765/s/隨機權杖`，不要在手機輸入 `127.0.0.1`。
+6. 保持 Mac 喚醒、終端機與網路連線開啟。關閉瀏覽器分頁不會停止服務；在終端機按 `Control+C` 可停止分享。
+
+程式會優先使用 Mac 預設網路介面的 IPv4，再列出其他網卡。若使用 VPN 或有多張網卡，請在網頁選擇與手機相同網段的 IP。
+
+## 貼上 Mac 檔案／資料夾路徑
+
+1. 在 Finder 選取檔案或資料夾，按 `Option + Command + C` 複製路徑。
+2. 貼入網頁的「檔案或資料夾的完整路徑」，點擊「分享路徑」。
+
+例子：
+
+```text
+/Users/alex/Downloads/報告.pdf
+/Users/alex/Desktop/旅行照片
+~/Downloads/報告.pdf
+```
+
+- **單一檔案：** 直接從原始檔案提供下載，不額外複製。停止分享、連結到期、關閉程式都不會刪除原始檔案。檔案被修改、移動或刪除後，請重新分享。
+- **資料夾：** 在主機暫存區建立 ZIP 快照，保留子資料夾、中文檔名與空資料夾。下載者取得一個 `.zip`。打包需時間與約一份資料夾大小的可用磁碟空間。
+- 打包會略過巢狀符號連結與特殊裝置檔；一般檔案（包括隱藏檔）會包含在 ZIP 中。分享前請確認資料夾內容。
+- 接受一般絕對路徑、成對引號包住的路徑、`~` 開頭的家目錄路徑與本機 `file://` 網址。路徑當成檔案名稱處理，不會當成 shell 指令執行。
+- 路徑必須位於執行 Python 的主機上。這項功能由本機 Python 讀檔，因此不受瀏覽器禁止憑路徑直接讀檔的限制。
+- 若 Mac 提示終端機／Python 要存取「桌面、文件、下載項目」等資料夾，需自行允許所需資料夾的存取。仍可透過瀏覽器選檔或拖入單一／多個檔案。
+
+## Windows 當主機
+
+1. 安裝 Python 3.10 以上版本，安裝時勾選「Add Python to PATH」。
+2. 雙擊 `start.bat`，自動開啟相同的管理網頁。首次啟動會建立 `.venv` 並安裝套件。
+3. 選檔、拖入檔案，或貼上 `C:\Users\你的名字\Downloads\檔案.pdf` 之類的完整路徑。
+
+`.venv`（Windows）與 `.venv-mac`（Mac）分開建立，避免把 Windows 虛擬環境誤用在 Mac。不要跨電腦搬移已建立的虛擬環境，請搬移原始檔或使用提供的 ZIP。
+
+## 網路設定與排解
+
+- 主機與接收裝置連接相同 Wi-Fi／區網，並選擇相同網段的 IP。切換網卡選項後，QR Code 和網址會一起更新。
+- Mac 若出現防火牆的連入連線詢問，允許提供服務的 Python；如果系統出現區域網路存取詢問，允許啟動程式所用的終端機／Python。程式不會自動修改權限或防火牆。
+- Windows 防火牆如果詢問，允許 Python 在「私人網路」存取。
+- 手機無法連線時，先在手機瀏覽器輸入完整分享網址。檢查 TCP 8765 是否允許、VPN 是否攔截區網，以及路由器是否啟用「AP／用戶端隔離」。訪客 Wi-Fi 經常不能互相連線。
+- 不需要開啟路由器的連接埠轉送。主機的 IP 變更後請重新啟動程式。
+- 無法自動偵測 IP 時，可以手動指定。例如在 Mac 的專案資料夾執行：
+
+```bash
+bash start.command --ip 192.168.1.20
+```
+
+- 若 8765 已被占用，可改用 `bash start.command --port 8766`；Windows 可用 `.venv\Scripts\python.exe app.py --port 8766`。
+
+## 檔案與有效時間
+
+- 管理功能只接受分享主機的 localhost 請求，並驗證每次啟動產生的管理權杖；區網接收者只能存取持有連結的下載頁。
+- 瀏覽器選檔會串流複製到主機的系統暫存區；貼上單檔路徑則直接提供原始檔案。下載以串流傳送，支援 HTTP Range 續傳，無須將整個大檔案載入記憶體。
+- 分享狀態保存在這次執行的記憶體。正常停止程式會清除暫存副本與 ZIP；重新啟動後舊連結失效。強制終止或斷電可能留下系統暫存資料夾 `lan-file-share-*`，可在確認程式已停止後清除。
+- 可選 1 小時、24 小時或直到程式關閉。到期或原始檔案變更時，在接下來的管理或下載請求中失效。已開始的下載可能繼續完成；停止分享無法收回對方已下載的副本。
+- 下載連結含隨機權杖，持有連結的人可下載該檔案。服務使用 HTTP，適合可信任的私人區網。
+
+## 手動啟動與測試
+
+Mac：
+
+```bash
+python3 -m venv .venv-mac
+.venv-mac/bin/python -m pip install -r requirements.txt
+.venv-mac/bin/python app.py
+.venv-mac/bin/python -m unittest -v
+```
+
+Windows：
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe app.py
+.venv\Scripts\python.exe -m unittest -v
+```
+
+不自動開啟瀏覽器：在啟動參數加上 `--no-browser`。
+
+產生不含虛擬環境的 Mac 可攜 ZIP：`python package_mac.py`。ZIP 保留 `start.command` 的 Unix 執行權限。
+
+此版本在 Windows 上執行 HTTP 整合測試，macOS 網卡偵測以模擬系統輸出測試；尚未在 Mac 實機驗證。使用 Python 標準庫提供服務；QR Code 使用 [python-qrcode](https://pypi.org/project/qrcode/)。

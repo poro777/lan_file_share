@@ -1,0 +1,6 @@
+.venv/
+.venv-mac/
+__pycache__/
+*.pyc
+.DS_Store
+preview*.jpg
