@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f8">
+  <title>下載空間 · LAN DROP</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/downloads.js" defer></script>
+</head>
+<body>
+  <div class="shell downloads-shell">
+    <header class="topbar"><a class="brand" href="/downloads"><span class="brand-icon">↗</span><span>LAN DROP<span class="brand-sub">區網快傳</span></span></a><span class="status">區網下載空間</span></header>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">同一區網，隨選隨下。</p>
+        <h1>下載空間<span class="accent">。</span></h1>
+        <p class="intro-description">這裡列出主機目前所有分享中的檔案，點擊即可下載。</p>
+      </section>
+      <section class="panel" aria-labelledby="downloads-title">
+        <div class="section-heading"><h2 id="downloads-title">可下載的檔案</h2><span class="count" id="download-count"></span><button id="refresh-downloads" class="copy-button" type="button">重新整理</button></div>
+        <p id="downloads-status" class="muted" role="status" aria-live="polite">正在取得檔案清單…</p>
+        <div id="downloads-list" class="downloads-list"></div>
+        <p class="hint">清單每 15 秒自動更新。檔案可能到期或停止分享，請保持主機與網路連線開啟。</p>
+        <noscript><p class="muted">請啟用 JavaScript 以查看可下載的檔案清單。</p></noscript>
+      </section>
+    </main>
+    <footer><span>LAN DROP / 簡單分享，近在身邊。</span><span>僅在你的電腦與區網之間</span></footer>
+  </div>
+  <template id="download-template">
+    <article class="download-row">
+      <div class="file-icon" aria-hidden="true">↓</div>
+      <div class="file-details"><h3 class="file-name"></h3><p class="file-meta"></p><p class="expiry-note"></p></div>
+      <a class="button primary">下載 ↓</a>
+    </article>
+  </template>
+</body>
+</html>

@@ -211,6 +211,74 @@ class ShareIntegrationTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/static/../../app.py")[0], 404)
         self.assertEqual(self.request("POST", "/api/files?name=bad&hours=-1", b"x", admin=True)[0], 400)
 
+    def test_public_download_space_lists_files_without_management_access(self):
+        item = self.upload(b"space download", name='空間 <report> & "檔案".txt')
+        lan = {"Host": "192.168.1.42"}
+        status, headers, page = self.request("GET", "/downloads", headers=lan)
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers["Content-Type"])
+        self.assertNotIn(self.server.admin_token.encode(), page)
+        self.assertNotIn(b"admin-token", page)
+        status, headers, body = self.request("GET", "/api/downloads", headers=lan)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        data = json.loads(body)
+        self.assertEqual(set(data), {"files"})
+        shared = next(file for file in data["files"] if file["token"] == item["token"])
+        self.assertEqual(shared, item)
+        self.assertNotIn("path", shared)
+        self.assertNotIn("fingerprint", shared)
+        self.assertNotIn(self.server.admin_token.encode(), body)
+        self.assertEqual(self.request("GET", "/download/" + shared["token"], headers=lan)[2], b"space download")
+        self.assertEqual(self.request("GET", "/s/" + shared["token"], headers=lan)[0], 200)
+        self.assertEqual(self.request("GET", "/api/files", headers=lan)[0], 403)
+        self.assertEqual(self.request("DELETE", "/api/files/" + shared["token"], headers=lan)[0], 403)
+        self.assertEqual(self.request("POST", "/api/files?name=no.txt", b"no", headers=lan)[0], 403)
+        status, _, script = self.request("GET", "/downloads.js", headers=lan)
+        self.assertEqual(status, 200)
+        self.assertNotIn(self.server.admin_token.encode(), script)
+        self.assertEqual(self.request("HEAD", "/downloads", headers=lan)[2], b"")
+
+    def test_download_space_empty_and_file_lifecycle(self):
+        def listed_tokens():
+            status, _, body = self.request("GET", "/api/downloads")
+            self.assertEqual(status, 200)
+            return {file["token"] for file in json.loads(body)["files"]}
+
+        with patch.dict(self.server.files, clear=True):
+            self.assertEqual(listed_tokens(), set())
+            active = self.upload(b"active", hours=0)
+            expired = self.upload(b"expired")
+            revoked = self.upload(b"revoked")
+            missing = self.upload(b"missing")
+            self.server.files[expired["token"]]["expires_at"] = time.time() - 1
+            self.request("DELETE", "/api/files/" + revoked["token"], admin=True)
+            self.server.files[missing["token"]]["path"].unlink()
+            with tempfile.TemporaryDirectory(prefix="lan-share-space-") as source_dir:
+                source = Path(source_dir) / "source.txt"
+                source.write_bytes(b"original")
+                direct = self.share_path(source)
+                folder = self.share_path(source_dir)
+                self.assertEqual(listed_tokens(), {active["token"], direct["token"], folder["token"]})
+                source.write_bytes(b"changed contents")
+                self.assertEqual(listed_tokens(), {active["token"], folder["token"]})
+                self.assertTrue(source.exists())
+            self.server.remove(active["token"])
+            self.server.remove(folder["token"])
+            self.assertEqual(listed_tokens(), set())
+
+    def test_download_space_qr_points_to_lan_space(self):
+        with patch.object(app.qrcode, "make", wraps=app.qrcode.make) as make:
+            status, headers, data = self.request("GET", "/downloads/qr?host=192.168.1.42", admin=True)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Content-Type"], "image/svg+xml")
+            self.assertTrue(ElementTree.fromstring(data).tag.endswith("svg"))
+            make.assert_called_once()
+            self.assertEqual(make.call_args.args[0], f"http://192.168.1.42:{self.server.server_port}/downloads")
+        self.assertEqual(self.request("GET", "/downloads/qr?host=192.168.1.42")[0], 403)
+        self.assertEqual(self.request("GET", "/downloads/qr?host=attacker.example", admin=True)[0], 400)
+        self.assertEqual(self.request("GET", "/downloads/qr", admin=True)[0], 400)
+
     def test_interrupted_upload_does_not_publish_or_leave_copy(self):
         before_files = set(self.server.files)
         before_paths = set(Path(self.temp.name).iterdir())

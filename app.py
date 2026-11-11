@@ -1,4 +1,4 @@
-"""Local-only file management and capability-link LAN downloads."""
+"""Local-only file management, a LAN download space, and per-file links."""
 from __future__ import annotations
 
 import argparse
@@ -166,11 +166,12 @@ class ShareServer(ThreadingHTTPServer):
             for token, item in list(self.files.items()):
                 expired = item["expires_at"] and item["expires_at"] <= time.time()
                 changed = False
-                if not item["owned"]:
-                    try:
-                        changed = fingerprint(item["path"].stat()) != item["fingerprint"]
-                    except OSError:
-                        changed = True
+                try:
+                    info = item["path"].stat()
+                    changed = not stat.S_ISREG(info.st_mode) or (
+                        not item["owned"] and fingerprint(info) != item["fingerprint"])
+                except OSError:
+                    changed = True
                 if expired or changed:
                     self.remove(token)
 
@@ -260,17 +261,30 @@ class Handler(BaseHTTPRequestHandler):
             page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
             page = page.replace("__ADMIN_TOKEN__", self.server.admin_token)
             return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
-        if url.path in ("/app.js", "/style.css"):
+        if url.path == "/downloads":
+            return self.reply(200, (ROOT / "static" / "downloads.html").read_bytes(), "text/html; charset=utf-8")
+        if url.path in ("/app.js", "/downloads.js", "/style.css"):
             path = ROOT / "static" / url.path[1:]
             kind = "text/javascript" if path.suffix == ".js" else "text/css"
             return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
-        if url.path == "/api/files":
-            if not self.authorized():
+        if url.path in ("/api/files", "/api/downloads"):
+            if url.path == "/api/files" and not self.authorized():
                 return
             self.server.expire()
             with self.server.lock:
                 files = [public_item(item) for item in self.server.files.values()]
+            if url.path == "/api/downloads":
+                return self.reply(200, {"files": files})
             return self.reply(200, {"files": files, "addresses": self.server.addresses, "port": self.server.server_port})
+        if url.path == "/downloads/qr":
+            if not self.authorized():
+                return
+            address = parse_qs(url.query).get("host", [""])[0]
+            if address not in self.server.addresses:
+                return self.error(400, "請選擇有效的區網 IP。")
+            link = f"http://{address}:{self.server.server_port}/downloads"
+            qr = qrcode.make(link, image_factory=SvgPathFillImage, border=4)
+            return self.reply(200, qr.to_string(), "image/svg+xml", {"Content-Disposition": 'attachment; filename="downloads-qr.svg"'})
         if len(parts) == 2 and parts[0] in ("s", "download", "qr"):
             token = parts[1]
             item = self.get_file(token)
@@ -297,6 +311,7 @@ class Handler(BaseHTTPRequestHandler):
             content = f'<div class="download-icon">↓</div><p class="eyebrow">來自同一區網的分享</p><h1>{title}</h1><p class="muted">{size} · 檔案由對方的電腦提供</p><a class="button primary download-button" href="/download/{item["token"]}">下載檔案 <span>↓</span></a><p class="hint">下載期間，請保持分享電腦開啟。</p>'
         else:
             content = '<div class="download-icon">×</div><h1>分享已結束</h1><p class="muted">檔案已移除或變更、連結已到期，或分享程式已重新啟動。</p><p class="hint">請向分享者取得新的 QR Code。</p>'
+        content += '<p><a class="text-button" href="/downloads">查看所有檔案 →</a></p>'
         return f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>區網快傳 · 下載</title><link rel="stylesheet" href="/style.css"></head><body class="download-body"><main class="download-card">{content}</main></body></html>'
 
     def download(self, item):

@@ -21,6 +21,21 @@
         <h1>從你的電腦，<br>傳到另一個螢幕<span class="accent">。</span></h1>
         <p class="intro-description">選擇檔案、掃描 QR Code。同一個 Wi-Fi 裡，分享就是這麼簡單。</p>
       </section>
+      <section class="panel space-banner" aria-labelledby="space-title">
+        <div class="space-qr-box">
+          <img id="space-qr" alt="掃描 QR Code 查看所有可下載檔案" width="192" height="192" hidden>
+          <p id="space-qr-status" class="muted" role="status">正在產生 QR Code…</p>
+        </div>
+        <div class="space-details">
+          <p class="eyebrow">全部檔案，一次掃碼。</p>
+          <h2 id="space-title">下載空間</h2>
+          <p class="space-description">掃描這個 QR Code，即可查看並下載目前所有分享中的檔案。</p>
+          <p id="space-count" class="space-count">目前有 0 個檔案可下載</p>
+          <div class="link-row"><input id="space-link" class="share-link" readonly aria-label="下載空間網址"><button id="copy-space" class="copy-button" type="button" disabled>複製網址</button></div>
+          <div class="space-actions"><a id="open-space" class="button primary" target="_blank" rel="noopener" hidden>開啟下載空間 ↗</a><a id="save-space-qr" class="text-button" download="downloads-qr.svg" hidden>儲存 QR Code ↗</a></div>
+          <p class="hint">同一 Wi-Fi／區網可使用。新增或停止分享會更新清單；各檔案的獨立 QR Code 仍可使用。</p>
+        </div>
+      </section>
       <div class="workspace">
         <section class="panel upload-panel" aria-labelledby="upload-title">
           <div class="section-heading"><span class="step">01</span><h2 id="upload-title">選擇要分享的檔案</h2></div>

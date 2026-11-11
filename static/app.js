@@ -2,6 +2,8 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const adminToken = $('meta[name="admin-token"]').content;
 const state = {files: [], port: 8765, address: "", xhr: null, busy: false, qrUrls: []};
+let spaceQrUrl = "";
+let spaceLink = "";
 let noticeTimer;
 
 function notice(message, error = false) {
@@ -36,6 +38,7 @@ async function refresh(initial = false) {
     state.port = data.port;
     const select = $("#address");
     const previous = select.value;
+    const previousAddress = state.address;
     select.replaceChildren();
     for (const address of data.addresses) {
       const option = document.createElement("option");
@@ -51,13 +54,47 @@ async function refresh(initial = false) {
     }
     const changed = JSON.stringify(state.files) !== JSON.stringify(data.files);
     state.files = data.files;
-    if (changed || initial) await render();
+    if (changed || initial || previousAddress !== state.address) await render();
+    await renderSpace();
     $("#connection").textContent = state.address ? "本機服務已就緒" : "尚未連接區網";
     $(".status").classList.toggle("offline", !state.address);
   } catch (error) {
     $("#connection").textContent = "服務已離線";
     $(".status").classList.add("offline");
     if (initial) notice("無法連線到分享程式，請重新執行 Mac 的 start.command 或 Windows 的 start.bat。", true);
+  }
+}
+
+async function renderSpace() {
+  $("#space-count").textContent = `目前有 ${state.files.length} 個檔案可下載`;
+  const link = state.address ? `http://${state.address}:${state.port}/downloads` : "";
+  if (link && link === spaceLink && spaceQrUrl) return;
+  spaceLink = link;
+  if (spaceQrUrl) URL.revokeObjectURL(spaceQrUrl);
+  spaceQrUrl = "";
+  $("#space-link").value = link || "請先連接區網";
+  $("#copy-space").disabled = !link;
+  $("#open-space").hidden = !link;
+  if (link) $("#open-space").href = link;
+  else $("#open-space").removeAttribute("href");
+  $("#space-qr").hidden = true;
+  $("#space-qr").removeAttribute("src");
+  $("#save-space-qr").hidden = true;
+  const status = $("#space-qr-status");
+  status.hidden = false;
+  status.textContent = link ? "正在產生 QR Code…" : "連上區網後，即可產生下載空間 QR Code。";
+  if (!link) return;
+  try {
+    const blob = await (await api(`/downloads/qr?host=${encodeURIComponent(state.address)}`)).blob();
+    if (link !== spaceLink) return;
+    spaceQrUrl = URL.createObjectURL(blob);
+    $("#space-qr").src = spaceQrUrl;
+    $("#space-qr").hidden = false;
+    $("#save-space-qr").href = spaceQrUrl;
+    $("#save-space-qr").hidden = false;
+    status.hidden = true;
+  } catch (_) {
+    if (link === spaceLink) status.textContent = "QR Code 暫時無法產生，請複製網址或稍後重試。";
   }
 }
 
@@ -207,7 +244,18 @@ $("#share-path").addEventListener("click", shareLocalPath);
 $("#local-path").addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); shareLocalPath(); } });
 $("#file-input").addEventListener("change", event => upload([...event.target.files]));
 $("#cancel-upload").addEventListener("click", () => state.xhr?.abort());
-$("#address").addEventListener("change", async event => { state.address = event.target.value; await render(); });
+$("#address").addEventListener("change", async event => { state.address = event.target.value; await render(); await renderSpace(); });
+$("#copy-space").addEventListener("click", async () => {
+  if (!spaceLink) return;
+  try {
+    if (!navigator.clipboard) throw new Error("Clipboard unavailable");
+    await navigator.clipboard.writeText(spaceLink);
+    notice("下載空間網址已複製。");
+  } catch (_) {
+    $("#space-link").focus(); $("#space-link").select();
+    notice("已選取網址，請按 ⌘C（Mac）或 Ctrl+C（Windows）複製。");
+  }
+});
 const dropzone = $("#dropzone");
 let dragDepth = 0;
 dropzone.addEventListener("dragenter", event => { event.preventDefault(); dragDepth++; dropzone.classList.add("dragging"); });
