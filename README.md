@@ -1,6 +1,6 @@
 # 區網快傳 LAN DROP
 
-讓 **Mac 或 Windows 電腦當分享主機**。在主機的網頁選檔、拖入檔案，或貼上檔案／資料夾路徑，產生區網下載網址與 QR Code。相同 Wi-Fi／區網的手機、平板或電腦掃碼下載，不需要安裝接收端 App。
+讓 **Mac、Windows 或 Linux 電腦當分享主機**。在主機的網頁選檔、拖入檔案，或貼上檔案／資料夾路徑，產生區網下載網址與 QR Code。相同 Wi-Fi／區網的手機、平板或電腦掃碼下載，不需要安裝接收端 App。
 
 介面與 QR Code 不使用外部 CDN；首次安裝套件後，即可在沒有網際網路的區網使用。
 
@@ -57,7 +57,41 @@ cd lan_file_share
 2. 雙擊 `start.bat`，自動開啟相同的管理網頁。首次啟動會建立 `.venv` 並安裝套件。
 3. 選檔、拖入檔案，或貼上 `C:\Users\你的名字\Downloads\檔案.pdf` 之類的完整路徑。
 
-`.venv`（Windows）與 `.venv-mac`（Mac）分開建立，避免把 Windows 虛擬環境誤用在 Mac。不要跨電腦搬移已建立的虛擬環境，請搬移原始檔或使用提供的 ZIP。
+## Linux 當主機
+
+先安裝 Python 3.10 以上版本及 venv 支援（Ubuntu / Debian 通常需安裝 `python3-venv`），在專案資料夾執行：
+
+```bash
+bash start.sh
+```
+
+啟動檔會自動建立 `.venv-linux` 並安裝套件，首次安裝需要網際網路。啟動後開啟 `http://127.0.0.1:8765` 管理頁；若瀏覽器沒有自動開啟，可手動輸入網址。在終端機按 `Ctrl+C` 停止分享。
+
+也可執行 `chmod +x start.sh`，之後使用 `./start.sh`。啟動參數會傳給程式，例如指定區網 IP、連接埠或不自動開啟瀏覽器：
+
+```bash
+bash start.sh --ip 192.168.1.20 --port 8766 --no-browser
+```
+
+若無法偵測區網 IP，可用 `--ip` 手動指定。若 Linux 啟用防火牆，請允許接收裝置連入使用的 TCP 連接埠（預設為 8765）。
+
+`.venv`（Windows）、`.venv-mac`（Mac）與 `.venv-linux`（Linux）分開建立。不要跨電腦搬移已建立的虛擬環境，請搬移原始檔或使用提供的 ZIP。
+
+### VMware 裡的 Linux 找不到 IP
+
+程式會優先讀取 Linux 網卡上的 IPv4，並將有預設路由的網卡放在前面；不需要主機名稱能解析出區網 IP。若缺少 `ip` 指令，會改試 `hostname -I`。
+
+在 Linux 終端機執行 `ip -4 addr`，確認 `ens33`、`ens160` 或 `eth0` 等網卡有 `inet` 位址。`127.x.x.x` 是本機回環，`169.254.x.x` 是連結本機位址，不能當作一般區網分享 IP。若網卡沒有可用 IPv4，請先確認 VMware 網路介面卡已勾選「Connected」與「Connect at power on」，並確認 Linux 網路連線已啟用且取得位址。
+
+要讓同 Wi-Fi 的手機直接存取虛擬機，請使用 **Bridged（橋接）**，橋接至主機正在使用的實體網卡。NAT 模式下，外部裝置通常不能直接連入虛擬機，需要額外設定轉送；Host-only 則用於主機與虛擬機之間的私人網路。參考 [VMware 網路模式說明](https://knowledge.broadcom.com/external/article?legacyId=1006480)。
+
+若 Linux 有 IP，但程式仍無法自動選取，可先手動指定（請換成虛擬機實際的 IPv4）：
+
+```bash
+bash start.sh --ip 192.168.1.20
+```
+
+`--ip` 只設定分享網址使用的位址，不會替虛擬機配置網路。切換網路模式或 IP 後，請重新啟動程式。
 
 ## 網路設定與排解
 
@@ -114,4 +148,4 @@ python -m venv .venv
 
 產生不含虛擬環境的 Mac 可攜 ZIP：`python package_mac.py`。ZIP 保留 `start.command` 的 Unix 執行權限。
 
-此版本在 Windows 上執行 HTTP 整合測試，macOS 網卡偵測以模擬系統輸出測試；尚未在 Mac 實機驗證。使用 Python 標準庫提供服務；QR Code 使用 [python-qrcode](https://pypi.org/project/qrcode/)。
+此版本在 Windows 與 Ubuntu WSL 上執行 HTTP 整合測試，Linux 與 macOS 網卡偵測包含模擬系統輸出測試；尚未在 VMware 或 Mac 實機驗證。使用 Python 標準庫提供服務；QR Code 使用 [python-qrcode](https://pypi.org/project/qrcode/)。

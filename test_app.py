@@ -315,5 +315,50 @@ class MacNetworkTests(unittest.TestCase):
         self.assertEqual(app.lan_addresses(), ["192.168.50.2"])
 
 
+class LinuxNetworkTests(unittest.TestCase):
+    @patch.object(app.sys, "platform", "linux")
+    @patch.object(app.socket, "gethostbyname_ex", return_value=("ubuntu", [], ["127.0.1.1"]))
+    @patch.object(app.subprocess, "run")
+    def test_vmware_interface_with_loopback_hostname(self, run, lookup):
+        run.side_effect = [
+            Mock(stdout="default via 192.168.1.1 dev ens33 proto dhcp metric 100\n"),
+            Mock(stdout="2: docker0    inet 172.17.0.1/16 scope global docker0\n"
+                        "3: ens33    inet 192.168.1.20/24 brd 192.168.1.255 scope global dynamic ens33\n"
+                        "4: ens37    inet 192.168.100.2/24 scope global ens37\n"),
+        ]
+        self.assertEqual(app.lan_addresses(), ["192.168.1.20", "172.17.0.1", "192.168.100.2"])
+
+    @patch.object(app.sys, "platform", "linux")
+    @patch.object(app.socket, "gethostbyname_ex", side_effect=OSError)
+    @patch.object(app.subprocess, "run")
+    def test_lan_without_default_route(self, run, lookup):
+        run.side_effect = [OSError("no route"), Mock(stdout="2: ens33    inet 192.168.50.2/24 scope global ens33\n")]
+        self.assertEqual(app.lan_addresses(), ["192.168.50.2"])
+
+    @patch.object(app.sys, "platform", "linux")
+    @patch.object(app.socket, "gethostbyname_ex", return_value=("ubuntu", [], ["127.0.1.1", "192.168.50.2"]))
+    @patch.object(app.subprocess, "run")
+    def test_hostname_fallback_filters_and_deduplicates(self, run, lookup):
+        run.side_effect = [
+            FileNotFoundError("ip"), FileNotFoundError("ip"),
+            Mock(stdout="127.0.0.1 169.254.1.2 192.168.50.2 192.168.50.2 ::1 fe80::1 224.0.0.1\n"),
+        ]
+        self.assertEqual(app.lan_addresses(), ["192.168.50.2"])
+
+    @patch.object(app.sys, "platform", "linux")
+    @patch.object(app.socket, "gethostbyname_ex", return_value=("ubuntu", [], ["192.168.50.2"]))
+    @patch.object(app.subprocess, "run")
+    def test_command_timeouts_preserve_dns_fallback(self, run, lookup):
+        run.side_effect = app.subprocess.TimeoutExpired("ip", 5)
+        self.assertEqual(app.lan_addresses(), ["192.168.50.2"])
+
+    @patch.object(app.sys, "platform", "linux")
+    @patch.object(app.socket, "gethostbyname_ex", return_value=("ubuntu", [], ["127.0.1.1"]))
+    @patch.object(app.subprocess, "run")
+    def test_disconnected_vm_has_no_usable_address(self, run, lookup):
+        run.side_effect = [Mock(stdout=""), Mock(stdout=""), Mock(stdout="")]
+        self.assertEqual(app.lan_addresses(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

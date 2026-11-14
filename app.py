@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def lan_addresses():
-    """Prefer the default network interface on Windows and macOS."""
+    """Read interface IPv4 addresses, preferring the default network interface."""
     found = []
     if sys.platform == "win32":
         try:
@@ -64,6 +64,37 @@ def lan_addresses():
             found.extend(re.findall(r"\binet\s+(\d+\.\d+\.\d+\.\d+)", result.stdout))
         except (OSError, subprocess.TimeoutExpired):
             pass
+    elif sys.platform.startswith("linux"):
+        default_interfaces = []
+        try:
+            result = subprocess.run(
+                ["ip", "-4", "route", "show", "default"],
+                capture_output=True, text=True, timeout=5,
+            )
+            default_interfaces = re.findall(r"\bdev\s+(\S+)", result.stdout)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            result = subprocess.run(
+                ["ip", "-o", "-4", "addr", "show", "up", "scope", "global"],
+                capture_output=True, text=True, timeout=5,
+            )
+            interfaces = re.findall(
+                r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/",
+                result.stdout, re.MULTILINE,
+            )
+            interfaces.sort(key=lambda item: item[0].split("@", 1)[0] not in default_interfaces)
+            found.extend(address for _, address in interfaces)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if not found:
+            try:
+                result = subprocess.run(
+                    ["hostname", "-I"], capture_output=True, text=True, timeout=5,
+                )
+                found.extend(result.stdout.split())
+            except (OSError, subprocess.TimeoutExpired):
+                pass
     try:
         found.extend(socket.gethostbyname_ex(socket.gethostname())[2])
     except OSError:
@@ -74,7 +105,7 @@ def lan_addresses():
             addr = ipaddress.ip_address(raw.strip())
         except ValueError:
             continue
-        if addr.version == 4 and not (addr.is_loopback or addr.is_link_local or addr.is_unspecified):
+        if addr.version == 4 and not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast):
             if str(addr) not in addresses:
                 addresses.append(str(addr))
     return addresses
