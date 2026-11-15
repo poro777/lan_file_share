@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="upload-token" content="__UPLOAD_TOKEN__">
   <meta name="theme-color" content="#f5f6f8">
   <title>下載空間 · LAN DROP</title>
   <link rel="stylesheet" href="/style.css">
@@ -16,13 +17,25 @@
         <p class="eyebrow">同一區網，隨選隨下。</p>
         <h1>下載空間<span class="accent">。</span></h1>
         <p class="intro-description">這裡列出主機目前所有分享中的檔案，點擊即可下載。</p>
+        <div class="space-actions">
+          <button class="button primary" id="choose-upload" type="button">上傳 ↑</button>
+          <input type="file" id="file-input" multiple aria-describedby="upload-help" hidden>
+        </div>
+        <p class="hint" id="upload-help">上傳檔案會保留在主機，完成後即可在下方下載。分享至本次程式關閉；重啟後須由主機重新分享。</p>
+        <div id="upload-status" class="upload-status" hidden>
+          <div class="progress-label"><span id="upload-name"></span><span id="upload-percent">0%</span></div>
+          <progress id="upload-progress" max="100" value="0" aria-label="目前檔案上傳進度"></progress>
+          <button class="text-button" id="cancel-upload" type="button">取消上傳</button>
+          <p class="hint">請保持此頁開啟、裝置喚醒與網路連線；中斷後需重新上傳。</p>
+        </div>
+        <p id="upload-message" class="muted" role="status" aria-live="polite" hidden></p>
       </section>
       <section class="panel" aria-labelledby="downloads-title">
         <div class="section-heading"><h2 id="downloads-title">可下載的檔案</h2><span class="count" id="download-count"></span><button id="refresh-downloads" class="copy-button" type="button">重新整理</button></div>
         <p id="downloads-status" class="muted" role="status" aria-live="polite">正在取得檔案清單…</p>
         <div id="downloads-list" class="downloads-list"></div>
         <p class="hint">清單每 15 秒自動更新。檔案可能到期或停止分享，請保持主機與網路連線開啟。</p>
-        <noscript><p class="muted">請啟用 JavaScript 以查看可下載的檔案清單。</p></noscript>
+        <noscript><p class="muted">請啟用 JavaScript 以上傳檔案與查看下載清單。</p></noscript>
       </section>
     </main>
     <footer><span>LAN DROP / 簡單分享，近在身邊。</span><span>僅在你的電腦與區網之間</span></footer>

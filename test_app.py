@@ -21,7 +21,8 @@ class ShareIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix="lan-share-tests-")
-        cls.server = app.ShareServer(("127.0.0.1", 0), cls.temp.name, ["192.168.1.42"])
+        cls.saved = tempfile.TemporaryDirectory(prefix="lan-share-saved-tests-")
+        cls.server = app.ShareServer(("127.0.0.1", 0), cls.temp.name, ["192.168.1.42"], cls.saved.name)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
 
@@ -31,6 +32,7 @@ class ShareIntegrationTests(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join()
         cls.temp.cleanup()
+        cls.saved.cleanup()
 
     def request(self, method, path, body=None, admin=False, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
@@ -52,6 +54,154 @@ class ShareIntegrationTests(unittest.TestCase):
         status, _, body = self.request("POST", "/api/path", json.dumps({"path": str(path), "hours": hours}).encode(), admin=True)
         self.assertEqual(status, 201, body)
         return json.loads(body)
+
+    def lan_upload(self, data=b"from phone", name="手機照片.jpg"):
+        status, _, body = self.request("POST", "/api/uploads?name=" + quote(name), data,
+                                      headers={"Host": "192.168.1.42", "Origin": "http://192.168.1.42",
+                                               "X-Upload-Token": self.server.upload_token})
+        self.assertEqual(status, 201, body)
+        return json.loads(body)
+
+    def test_lan_upload_is_saved_downloadable_and_revocation_keeps_file(self):
+        payload = bytes(range(256)) * 8193
+        item = self.lan_upload(payload)
+        self.assertEqual(item["kind"], "saved")
+        self.assertIsNone(item["expires_at"])
+        self.assertNotIn("path", item)
+        saved_path = self.server.files[item["token"]]["path"]
+        self.assertEqual(saved_path, Path(self.saved.name) / item["token"] / item["name"])
+        self.assertEqual(list(saved_path.parent.iterdir()), [saved_path])
+        self.assertFalse((Path(self.temp.name) / item["token"]).exists())
+        self.assertEqual(self.request("GET", "/download/" + item["token"])[2], payload)
+        self.assertIn(item, json.loads(self.request("GET", "/api/downloads")[2])["files"])
+        self.assertEqual(self.request("GET", "/download/" + item["token"], headers={"Range": "bytes=1048570-1048580"})[2], payload[1048570:1048581])
+        self.assertEqual(self.request("DELETE", "/api/files/" + item["token"], admin=True)[0], 200)
+        self.assertEqual(saved_path.read_bytes(), payload)
+        self.assertEqual(self.request("GET", "/download/" + item["token"])[0], 404)
+        before = set(saved_path.parent.iterdir())
+        reshared = self.share_path(saved_path)
+        self.assertEqual(reshared["kind"], "direct")
+        self.assertEqual(before, set(saved_path.parent.iterdir()))
+        self.assertEqual(self.server.files[reshared["token"]]["path"], saved_path)
+        self.server.remove(reshared["token"])
+
+    def test_saved_upload_restart_keeps_file_without_restoring_share(self):
+        with tempfile.TemporaryDirectory(prefix="lan-share-restart-") as root:
+            saved = Path(root) / "saved"
+            with tempfile.TemporaryDirectory(dir=root) as transient:
+                first = app.ShareServer(("127.0.0.1", 0), transient, [], saved)
+                thread = threading.Thread(target=first.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", first.server_port, timeout=10)
+                    conn.request("POST", "/api/uploads?name=retained.txt", b"keep me",
+                                 {"X-Upload-Token": first.upload_token})
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, 201)
+                    item = json.loads(response.read())
+                    conn.close()
+                    saved_path = first.files[item["token"]]["path"]
+                finally:
+                    first.shutdown()
+                    first.server_close()
+                    thread.join()
+            self.assertEqual(saved_path.read_bytes(), b"keep me")
+            with tempfile.TemporaryDirectory(dir=root) as transient:
+                second = app.ShareServer(("127.0.0.1", 0), transient, [], saved)
+                try:
+                    self.assertEqual(second.files, {})
+                    self.assertNotEqual(first.upload_token, second.upload_token)
+                    self.assertEqual(saved_path.read_bytes(), b"keep me")
+                finally:
+                    second.server_close()
+
+    def test_saved_upload_names_do_not_overwrite_or_escape_storage(self):
+        first = self.lan_upload(b"first", "same.txt")
+        second = self.lan_upload(b"second", "same.txt")
+        first_path = self.server.files[first["token"]]["path"]
+        second_path = self.server.files[second["token"]]["path"]
+        self.assertNotEqual(first_path, second_path)
+        self.assertEqual(first_path.read_bytes(), b"first")
+        self.assertEqual(second_path.read_bytes(), b"second")
+        for name in ("../../outside.txt", "CON.txt", "a<>:bad?.txt", ".", "中" * 100 + ".txt"):
+            item = self.lan_upload(b"safe", name)
+            path = self.server.files[item["token"]]["path"]
+            self.assertTrue(path.resolve().is_relative_to(Path(self.saved.name).resolve()))
+            self.assertEqual(path.read_bytes(), b"safe")
+        empty = self.lan_upload(b"", "empty.txt")
+        self.assertEqual(self.request("GET", "/download/" + empty["token"])[2], b"")
+
+    def test_saved_upload_expiry_or_change_keeps_saved_file(self):
+        for change in (False, True):
+            item = self.lan_upload()
+            entry = self.server.files[item["token"]]
+            if change:
+                entry["path"].write_bytes(b"edited on host")
+            else:
+                entry["expires_at"] = time.time() - 1
+            self.assertEqual(self.request("GET", "/download/" + item["token"])[0], 404)
+            self.assertTrue(entry["path"].exists())
+
+    def test_download_page_has_upload_controls_and_keeps_admin_credentials_private(self):
+        lan = {"Host": "192.168.1.42"}
+        status, _, page = self.request("GET", "/downloads", headers=lan)
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="choose-upload"', page)
+        self.assertIn(b'type="file"', page)
+        self.assertNotIn(b'href="/uploads"', page)
+        self.assertIn(self.server.upload_token.encode(), page)
+        self.assertNotIn(self.server.admin_token.encode(), page)
+        self.assertNotIn(b"__UPLOAD_TOKEN__", page)
+        status, headers, body = self.request("GET", "/uploads", headers=lan)
+        self.assertEqual((status, headers["Location"], body), (302, "/downloads", b""))
+        self.assertEqual(self.request("GET", "/uploads.js", headers=lan)[0], 404)
+        self.assertEqual(self.request("HEAD", "/uploads", headers=lan)[2], b"")
+        public = self.request("GET", "/api/downloads", headers=lan)[2]
+        self.assertNotIn(str(self.server.upload_storage).encode(), public)
+        admin = json.loads(self.request("GET", "/api/files", admin=True)[2])
+        self.assertEqual(admin["upload_directory"], str(self.server.upload_storage))
+
+    def test_public_upload_requires_its_own_token_and_same_origin(self):
+        before = set(self.server.files)
+        for headers in ({}, {"X-Admin-Token": self.server.admin_token},
+                        {"X-Upload-Token": "wrong"},
+                        {"X-Upload-Token": self.server.upload_token, "Origin": "http://other.example"}):
+            self.assertEqual(self.request("POST", "/api/uploads?name=bad.txt", b"bad", headers=headers)[0], 403)
+        self.assertEqual(before, set(self.server.files))
+        self.assertEqual(self.request("POST", "/api/files?name=bad.txt", b"bad",
+                                      headers={"X-Upload-Token": self.server.upload_token})[0], 403)
+        self.assertEqual(self.request("POST", "/api/uploads?name=bad%00.txt", b"bad",
+                                      headers={"X-Upload-Token": self.server.upload_token})[0], 400)
+
+    def test_saved_upload_disk_full_and_write_failure_do_not_publish(self):
+        before_files = set(self.server.files)
+        before_paths = set(Path(self.saved.name).iterdir())
+        headers = {"X-Upload-Token": self.server.upload_token}
+        with patch.object(app.shutil, "disk_usage", return_value=Mock(free=64 * 1024 * 1024)):
+            self.assertEqual(self.request("POST", "/api/uploads?name=full.txt", b"x", headers=headers)[0], 413)
+        with patch.object(app.Path, "rename", side_effect=OSError("disk error")):
+            self.assertEqual(self.request("POST", "/api/uploads?name=failed.txt", b"x", headers=headers)[0], 400)
+        self.assertEqual(before_files, set(self.server.files))
+        self.assertEqual(before_paths, set(Path(self.saved.name).iterdir()))
+
+    def test_interrupted_saved_upload_removes_partial_without_touching_completed(self):
+        completed = self.lan_upload()
+        before_files = set(self.server.files)
+        before_paths = set(Path(self.saved.name).rglob("*"))
+        sock = socket.create_connection(("127.0.0.1", self.server.server_port), timeout=10)
+        request = (f"POST /api/uploads?name=partial.txt HTTP/1.1\r\nHost: 192.168.1.42\r\n"
+                   f"X-Upload-Token: {self.server.upload_token}\r\nContent-Length: 10000000000\r\n\r\npartial").encode()
+        with patch.object(app.shutil, "disk_usage", return_value=Mock(free=20 * 1024**3)):
+            sock.sendall(request)
+            sock.shutdown(socket.SHUT_WR)
+            response = b""
+            while chunk := sock.recv(4096):
+                response += chunk
+            sock.close()
+        self.assertIn(b"400 Bad Request", response)
+        self.assertEqual(before_files, set(self.server.files))
+        self.assertEqual(before_paths, set(Path(self.saved.name).rglob("*")))
+        self.assertTrue(self.server.files[completed["token"]]["path"].exists())
 
     def test_direct_path_keeps_original_and_does_not_copy_or_leak_path(self):
         with tempfile.TemporaryDirectory(prefix="lan-share-source-") as source_dir:

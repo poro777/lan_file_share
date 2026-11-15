@@ -1,6 +1,7 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
 let refreshing = false;
+let refreshRequested = false;
 let lastFiles = "";
 
 function bytes(size) {
@@ -11,7 +12,7 @@ function bytes(size) {
 }
 
 async function refreshDownloads() {
-  if (refreshing) return;
+  if (refreshing) { refreshRequested = true; return; }
   refreshing = true;
   $("#refresh-downloads").disabled = true;
   const status = $("#downloads-status");
@@ -50,6 +51,7 @@ async function refreshDownloads() {
   } finally {
     refreshing = false;
     $("#refresh-downloads").disabled = false;
+    if (refreshRequested) { refreshRequested = false; refreshDownloads(); }
   }
 }
 
@@ -57,3 +59,73 @@ $("#refresh-downloads").addEventListener("click", refreshDownloads);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshDownloads(); });
 refreshDownloads();
 setInterval(() => { if (!document.hidden) refreshDownloads(); }, 15000);
+
+const uploadToken = $('meta[name="upload-token"]').content;
+let busy = false;
+let activeRequest = null;
+let cancelled = false;
+
+function uploadOne(file) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    activeRequest = xhr;
+    xhr.open("POST", `/api/uploads?name=${encodeURIComponent(file.name)}`);
+    xhr.setRequestHeader("X-Upload-Token", uploadToken);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = event => {
+      if (!event.lengthComputable) return;
+      const percent = Math.round(event.loaded / event.total * 100);
+      $("#upload-progress").value = percent;
+      $("#upload-percent").textContent = percent === 100 ? "正在儲存…" : `${percent}%`;
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (_) { /* Use the fallback message. */ }
+      if (xhr.status === 201) resolve(data);
+      else reject(new Error(data.error || "上傳失敗，請重新整理頁面後再試。"));
+    };
+    xhr.onerror = () => reject(new Error("連線中斷，請確認主機仍在執行並重新上傳。"));
+    xhr.onabort = () => reject(new Error("已取消後續上傳；已完成的檔案會保留。"));
+    xhr.send(file);
+  });
+}
+
+async function upload(files) {
+  if (!files.length || busy) return;
+  busy = true;
+  cancelled = false;
+  $("#choose-upload").disabled = true;
+  $("#file-input").disabled = true;
+  $("#upload-status").hidden = false;
+  $("#upload-message").hidden = false;
+  $("#upload-message").textContent = "正在上傳，請保持此頁開啟。";
+  let completed = 0;
+  try {
+    for (const file of files) {
+      if (cancelled) break;
+      $("#upload-name").textContent = `${completed + 1} / ${files.length} · ${file.name}`;
+      $("#upload-progress").value = 0;
+      $("#upload-percent").textContent = "0%";
+      await uploadOne(file);
+      completed++;
+      await refreshDownloads();
+    }
+    $("#upload-message").textContent = cancelled
+      ? `已停止上傳，${completed} 個已完成的檔案會保留。`
+      : `${completed} 個檔案已保存，可在下方清單下載。`;
+  } catch (error) {
+    $("#upload-message").textContent = `${error.message}（本批已完成 ${completed} / ${files.length} 個）`;
+  } finally {
+    activeRequest = null;
+    busy = false;
+    $("#choose-upload").disabled = false;
+    $("#file-input").disabled = false;
+    $("#file-input").value = "";
+    $("#upload-status").hidden = true;
+  }
+}
+
+$("#choose-upload").addEventListener("click", () => $("#file-input").click());
+$("#file-input").addEventListener("change", event => upload([...event.target.files]));
+$("#cancel-upload").addEventListener("click", () => { cancelled = true; activeRequest?.abort(); });
+window.addEventListener("beforeunload", event => { if (busy) { event.preventDefault(); event.returnValue = ""; } });

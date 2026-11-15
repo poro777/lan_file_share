@@ -184,10 +184,12 @@ def create_folder_zip(folder, destination):
 class ShareServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, storage, addresses=None):
+    def __init__(self, address, storage, addresses=None, upload_storage=None):
         self.storage = Path(storage)
+        self.upload_storage = Path(upload_storage if upload_storage is not None else ROOT / "uploads").expanduser().resolve()
         self.addresses = lan_addresses() if addresses is None else addresses
         self.admin_token = secrets.token_urlsafe(32)
+        self.upload_token = secrets.token_urlsafe(32)
         self.files = {}
         self.lock = threading.RLock()
         super().__init__(address, Handler)
@@ -293,7 +295,11 @@ class Handler(BaseHTTPRequestHandler):
             page = page.replace("__ADMIN_TOKEN__", self.server.admin_token)
             return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if url.path == "/downloads":
-            return self.reply(200, (ROOT / "static" / "downloads.html").read_bytes(), "text/html; charset=utf-8")
+            page = (ROOT / "static" / "downloads.html").read_text(encoding="utf-8")
+            page = page.replace("__UPLOAD_TOKEN__", self.server.upload_token)
+            return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if url.path == "/uploads":
+            return self.reply(302, b"", headers={"Location": "/downloads"})
         if url.path in ("/app.js", "/downloads.js", "/style.css"):
             path = ROOT / "static" / url.path[1:]
             kind = "text/javascript" if path.suffix == ".js" else "text/css"
@@ -306,7 +312,8 @@ class Handler(BaseHTTPRequestHandler):
                 files = [public_item(item) for item in self.server.files.values()]
             if url.path == "/api/downloads":
                 return self.reply(200, {"files": files})
-            return self.reply(200, {"files": files, "addresses": self.server.addresses, "port": self.server.server_port})
+            return self.reply(200, {"files": files, "addresses": self.server.addresses, "port": self.server.server_port,
+                                    "upload_directory": str(self.server.upload_storage)})
         if url.path == "/downloads/qr":
             if not self.authorized():
                 return
@@ -400,31 +407,59 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        url = urlsplit(self.path)
+        if url.path == "/api/uploads":
+            origin = self.headers.get("Origin")
+            if (not secrets.compare_digest(self.headers.get("X-Upload-Token", ""), self.server.upload_token)
+                    or (origin and origin != "http://" + self.headers.get("Host", ""))):
+                return self.error(403, "請從這台主機的下載頁上傳檔案。")
+            return self.receive_upload(persistent=True)
         if not self.authorized():
             return
-        url = urlsplit(self.path)
         if url.path == "/api/path":
             return self.share_path()
         if url.path != "/api/files":
             return self.error(404, "找不到此操作。")
+        return self.receive_upload(persistent=False)
+
+    def receive_upload(self, *, persistent):
+        url = urlsplit(self.path)
         query = parse_qs(url.query)
         try:
             name = query.get("name", [""])[0].replace("\\", "/").rsplit("/", 1)[-1]
             if not name or len(name) > 255 or any(ord(char) < 32 for char in name):
                 raise ValueError
             length = int(self.headers.get("Content-Length", "-1"))
-            hours = int(query.get("hours", ["24"])[0])
+            hours = 0 if persistent else int(query.get("hours", ["24"])[0])
             if length < 0 or hours not in (0, 1, 24):
                 raise ValueError
             if self.headers.get("Transfer-Encoding"):
                 raise ValueError
         except ValueError:
             return self.error(400, "檔名、檔案大小或有效時間不正確。")
-        if length + 64 * 1024 * 1024 > shutil.disk_usage(self.server.storage).free:
-            return self.error(413, "電腦暫存空間不足，請選擇較小的檔案。")
         token = secrets.token_urlsafe(24)
-        path = self.server.storage / token
+        directory = None
+        path = None
+        registered = False
+        failed = False
         try:
+            storage = self.server.upload_storage if persistent else self.server.storage
+            storage.mkdir(parents=True, exist_ok=True)
+            if length + 64 * 1024 * 1024 > shutil.disk_usage(storage).free:
+                return self.error(413, "電腦儲存空間不足，請選擇較小的檔案。")
+            if persistent:
+                # Keep a readable, portable filename; unique directories prevent overwrites.
+                saved_name = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "file"
+                if saved_name.split(".", 1)[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))}:
+                    saved_name = "_" + saved_name
+                while len(saved_name.encode("utf-8")) > 200:
+                    saved_name = saved_name[:-1]
+                saved_name = saved_name.rstrip(" .")
+                directory = storage / token
+                directory.mkdir()
+                path = directory / ".upload-part"
+            else:
+                path = storage / token
             with path.open("xb") as target:
                 remaining = length
                 while remaining:
@@ -433,14 +468,27 @@ class Handler(BaseHTTPRequestHandler):
                         raise ConnectionError("上傳中斷")
                     target.write(chunk)
                     remaining -= len(chunk)
-            item = self.server.register(path, name, hours, owned=True, kind="upload", token=token)
-            return self.reply(201, public_item(item))
+            if persistent:
+                destination = directory / saved_name
+                path.rename(destination)
+                path = destination
+            item = self.server.register(path, name, hours, owned=not persistent,
+                                        kind="saved" if persistent else "upload", token=token)
+            registered = True
         except (OSError, ConnectionError):
-            path.unlink(missing_ok=True)
-            try:
+            failed = True
+        finally:
+            if not registered and path is not None:
+                path.unlink(missing_ok=True)
+                if directory is not None:
+                    directory.rmdir()
+        # A disconnected client after commit must not delete a completed upload.
+        try:
+            if failed:
                 return self.error(400, "上傳失敗或已取消，請重試。")
-            except OSError:
-                pass
+            return self.reply(201, public_item(item))
+        except OSError:
+            pass
 
     def share_path(self):
         archive_path = None
@@ -501,6 +549,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--ip", help="Override the LAN IPv4 address advertised in QR codes.")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--upload-dir", default=str(ROOT / "uploads"), help="Folder for permanently saved LAN uploads (default: uploads next to app.py).")
     args = parser.parse_args()
     addresses = None
     if args.ip:
@@ -513,12 +562,12 @@ def main():
             parser.error("--ip must be a usable LAN IPv4 address, e.g. 192.168.1.20")
     with tempfile.TemporaryDirectory(prefix="lan-file-share-") as storage:
         try:
-            server = ShareServer(("0.0.0.0", args.port), storage, addresses)
+            server = ShareServer(("0.0.0.0", args.port), storage, addresses, args.upload_dir)
         except OSError as exc:
             print(f"Cannot start on port {args.port}: {exc}\nTry: python app.py --port 8766", flush=True)
             return 1
         local_url = f"http://127.0.0.1:{server.server_port}"
-        print(f"\nLAN File Share\nManage: {local_url}\nLAN IPs: {', '.join(server.addresses) or 'None found'}\nKeep this window open. Press Ctrl+C to stop.\n", flush=True)
+        print(f"\nLAN File Share\nManage: {local_url}\nLAN IPs: {', '.join(server.addresses) or 'None found'}\nSaved uploads: {server.upload_storage}\nKeep this window open. Press Ctrl+C to stop.\n", flush=True)
         if not args.no_browser:
             webbrowser.open(local_url)
         try:

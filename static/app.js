@@ -36,6 +36,7 @@ async function refresh(initial = false) {
   try {
     const data = await (await api("/api/files")).json();
     state.port = data.port;
+    $("#upload-location").textContent = data.upload_directory;
     const select = $("#address");
     const previous = select.value;
     const previousAddress = state.address;
@@ -109,7 +110,7 @@ async function render() {
     const card = $("#share-template").content.firstElementChild.cloneNode(true);
     $(".file-name", card).textContent = file.name;
     $(".file-name", card).title = file.name;
-    const kind = {direct: "直接讀取原始檔案", folder: "資料夾 ZIP 快照", upload: "本機暫存副本"}[file.kind] || "已準備好分享";
+    const kind = {direct: "直接讀取原始檔案", folder: "資料夾 ZIP 快照", upload: "本機暫存副本", saved: "區網上傳 · 已永久保存"}[file.kind] || "已準備好分享";
     $(".file-meta", card).textContent = `${bytes(file.size)} · ${kind}`;
     const link = state.address ? `http://${state.address}:${state.port}/s/${file.token}` : "請先連接區網";
     const input = $(".share-link", card);
@@ -118,6 +119,7 @@ async function render() {
       ? `有效至 ${new Date(file.expires_at * 1000).toLocaleString("zh-TW", {hour12: false})} · 關閉程式也會結束分享`
       : "分享持續至程式關閉 · 持有連結的人皆可下載";
     if (file.kind === "direct") $(".expiry-note", card).textContent += " · 原始檔案變更或移動後，需重新分享";
+    if (file.kind === "saved") $(".expiry-note", card).textContent += " · 停止分享後檔案仍保留";
     $(".copy-button", card).addEventListener("click", async () => {
       if (!state.address) return notice("請先連接區網。", true);
       try {

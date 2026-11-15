@@ -16,6 +16,8 @@
 .downloads-shell{max-width:1000px}
 .downloads-shell main{padding-bottom:40px}
 .downloads-list{display:grid}
+.space-actions button.button{border:0}
+.upload-location{overflow-wrap:anywhere}
 .download-row{display:flex;align-items:center;gap:14px;padding:20px 0}
 .download-row+.download-row{border-top:1px solid var(--border)}
 .download-row .file-name{white-space:normal;overflow-wrap:anywhere;font-size:14px}
