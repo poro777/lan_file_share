@@ -1,4 +1,4 @@
-"""Local-only file management, a LAN download space, and per-file links."""
+"""Local file management, LAN downloads, and a shared text conversation."""
 from __future__ import annotations
 
 import argparse
@@ -26,6 +26,8 @@ import qrcode
 from qrcode.image.svg import SvgPathFillImage
 
 ROOT = Path(__file__).resolve().parent
+TEXT_LIMIT = 20000
+TEXT_HISTORY_LIMIT = 200
 
 
 def lan_addresses():
@@ -190,6 +192,10 @@ class ShareServer(ThreadingHTTPServer):
         self.addresses = lan_addresses() if addresses is None else addresses
         self.admin_token = secrets.token_urlsafe(32)
         self.upload_token = secrets.token_urlsafe(32)
+        self.text_token = secrets.token_urlsafe(32)
+        self.messages = []
+        self.message_sequence = 0
+        self.text_session = secrets.token_hex(16)
         self.files = {}
         self.lock = threading.RLock()
         super().__init__(address, Handler)
@@ -293,14 +299,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(403, "請掃描分享主機產生的 QR Code，或開啟完整分享網址。")
             page = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
             page = page.replace("__ADMIN_TOKEN__", self.server.admin_token)
+            page = self.render_text_panel(page)
             return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if url.path == "/downloads":
             page = (ROOT / "static" / "downloads.html").read_text(encoding="utf-8")
             page = page.replace("__UPLOAD_TOKEN__", self.server.upload_token)
             return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if url.path == "/text":
+            page = (ROOT / "static" / "text.html").read_text(encoding="utf-8")
+            page = self.render_text_panel(page)
+            return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        if url.path == "/api/text":
+            query = parse_qs(url.query)
+            try:
+                after = int(query.get("after", ["0"])[0])
+                if after < 0:
+                    raise ValueError
+            except ValueError:
+                return self.error(400, "對話更新位置不正確。")
+            with self.server.lock:
+                if query.get("session", [""])[0] != self.server.text_session or after > self.server.message_sequence:
+                    after = 0
+                data = {"messages": [item for item in self.server.messages if item["id"] > after],
+                        "session": self.server.text_session,
+                        "latest_id": self.server.message_sequence,
+                        "oldest_id": self.server.messages[0]["id"] if self.server.messages else 0}
+            return self.reply(200, data)
         if url.path == "/uploads":
             return self.reply(302, b"", headers={"Location": "/downloads"})
-        if url.path in ("/app.js", "/downloads.js", "/style.css"):
+        if url.path in ("/app.js", "/downloads.js", "/text.js", "/style.css"):
             path = ROOT / "static" / url.path[1:]
             kind = "text/javascript" if path.suffix == ".js" else "text/css"
             return self.reply(200, path.read_bytes(), kind + "; charset=utf-8")
@@ -342,6 +369,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, qr.to_string(), "image/svg+xml", {"Content-Disposition": 'attachment; filename="share-qr.svg"'})
         return self.error(404, "找不到此頁面。")
 
+    def render_text_panel(self, page):
+        panel = (ROOT / "static" / "text-panel.html").read_text(encoding="utf-8")
+        address = parse_qs(urlsplit(self.path).query).get("host", [""])[0]
+        if address not in self.server.addresses:
+            address = self.server.addresses[0] if self.local() and self.server.addresses else ""
+        link = f"http://{address}:{self.server.server_port}/text" if address else "/text"
+        return (page.replace("__TEXT_PANEL__", panel)
+                .replace("__TEXT_TOKEN__", self.server.text_token)
+                .replace("__TEXT_LINK__", html.escape(link, quote=True)))
+
     def download_page(self, item):
         if item:
             title = html.escape(item["name"])
@@ -350,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             content = '<div class="download-icon">×</div><h1>分享已結束</h1><p class="muted">檔案已移除或變更、連結已到期，或分享程式已重新啟動。</p><p class="hint">請向分享者取得新的 QR Code。</p>'
         content += '<p><a class="text-button" href="/downloads">查看所有檔案 →</a></p>'
+        content += '<p><a class="text-button" href="/text">開啟文字快傳 →</a></p>'
         return f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>區網快傳 · 下載</title><link rel="stylesheet" href="/style.css"></head><body class="download-body"><main class="download-card">{content}</main></body></html>'
 
     def download(self, item):
@@ -408,6 +446,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlsplit(self.path)
+        if url.path == "/api/text":
+            return self.receive_text()
         if url.path == "/api/uploads":
             origin = self.headers.get("Origin")
             if (not secrets.compare_digest(self.headers.get("X-Upload-Token", ""), self.server.upload_token)
@@ -421,6 +461,39 @@ class Handler(BaseHTTPRequestHandler):
         if url.path != "/api/files":
             return self.error(404, "找不到此操作。")
         return self.receive_upload(persistent=False)
+
+    def receive_text(self):
+        origin = self.headers.get("Origin")
+        if (not secrets.compare_digest(self.headers.get("X-Text-Token", ""), self.server.text_token)
+                or (origin and origin != "http://" + self.headers.get("Host", ""))):
+            return self.error(403, "請重新整理這台主機的文字快傳頁，再傳送文字。")
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+            if not 0 < length <= 128 * 1024 or self.headers.get("Transfer-Encoding"):
+                raise ValueError
+            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                raise ValueError
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError
+            text = data.get("text")
+            sender = data.get("sender", "訪客")
+            if (not isinstance(text, str) or not text.strip() or len(text) > TEXT_LIMIT
+                    or not isinstance(sender, str) or len(sender) > 40
+                    or any(ord(char) < 32 for char in sender)):
+                raise ValueError
+            # Reject lone surrogates before they can enter the shared history.
+            text.encode("utf-8")
+            sender.encode("utf-8")
+        except (ValueError, UnicodeError):
+            return self.error(400, "請傳送 1 至 20,000 字的文字，顯示名稱最多 40 字。")
+        with self.server.lock:
+            self.server.message_sequence += 1
+            item = {"id": self.server.message_sequence, "text": text,
+                    "sender": sender.strip() or "訪客", "created_at": time.time()}
+            self.server.messages.append(item)
+            del self.server.messages[:-TEXT_HISTORY_LIMIT]
+        return self.reply(201, item)
 
     def receive_upload(self, *, persistent):
         url = urlsplit(self.path)

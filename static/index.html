@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="admin-token" content="__ADMIN_TOKEN__">
+  <meta name="text-token" content="__TEXT_TOKEN__">
   <meta name="theme-color" content="#f5f6f8">
   <title>區網快傳 · LAN DROP</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/text.js" type="module"></script>
 </head>
 <body>
   <div class="shell">
@@ -17,10 +19,15 @@
     </header>
     <main>
       <section class="intro">
-        <p class="eyebrow">一個 QR CODE，檔案就到手。</p>
+        <p id="transfer-eyebrow" class="eyebrow">一個 QR CODE，檔案就到手。</p>
         <h1>從你的電腦，<br>傳到另一個螢幕<span class="accent">。</span></h1>
-        <p class="intro-description">選擇檔案、掃描 QR Code。同一個 Wi-Fi 裡，分享就是這麼簡單。</p>
+        <p id="transfer-description" class="intro-description">選擇檔案、掃描 QR Code。同一個 Wi-Fi 裡，分享就是這麼簡單。</p>
       </section>
+      <div class="host-tabs" role="tablist" aria-label="快傳功能">
+        <button id="tab-files" type="button" role="tab" aria-selected="true" aria-controls="file-transfer" tabindex="0">檔案快傳</button>
+        <button id="tab-text" type="button" role="tab" aria-selected="false" aria-controls="text-transfer" tabindex="-1">文字快傳</button>
+      </div>
+      <section id="file-transfer" role="tabpanel" aria-labelledby="tab-files" tabindex="0">
       <section class="panel space-banner" aria-labelledby="space-title">
         <div class="space-qr-box">
           <img id="space-qr" alt="掃描 QR Code 查看所有可下載檔案" width="192" height="192" hidden>
@@ -72,6 +79,11 @@
           <div id="shares" class="shares"></div>
         </section>
       </div>
+      </section>
+      <section id="text-transfer" class="host-text-transfer" role="tabpanel" aria-labelledby="tab-text" tabindex="0" hidden>
+        <div class="section-heading"><span class="step">03</span><h2 id="host-text-title">文字快傳</h2></div>
+        <div class="host-text-workspace">__TEXT_PANEL__</div>
+      </section>
       <aside class="howto"><span class="howto-label">開始前的小提醒</span><p><span>01</span> 兩台裝置連上相同 Wi-Fi／區網</p><p><span>02</span> 保持主機喚醒與程式開啟</p><p><span>03</span> 若防火牆詢問，允許程式接收連線</p></aside>
     </main>
     <footer><span>LAN DROP <span class="footer-dot">/</span> 簡單分享，近在身邊。</span><span>僅在你的電腦與區網之間</span></footer>

@@ -6,6 +6,45 @@ let spaceQrUrl = "";
 let spaceLink = "";
 let noticeTimer;
 
+const transferTabs = [...document.querySelectorAll('.host-tabs [role="tab"]')];
+function selectTransferTab(tab) {
+  for (const item of transferTabs) {
+    const selected = item === tab;
+    item.setAttribute("aria-selected", String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
+  }
+  const panelId = tab.getAttribute("aria-controls");
+  const textSelected = panelId === "text-transfer";
+  $("#transfer-eyebrow").textContent = textSelected ? "同一個連結，同一段對話。" : "一個 QR CODE，檔案就到手。";
+  $("#transfer-description").textContent = textSelected
+    ? "貼上文字、網址或程式碼，讓手機與電腦在同一個對話欄互通。"
+    : "選擇檔案、掃描 QR Code。同一個 Wi-Fi 裡，分享就是這麼簡單。";
+  document.dispatchEvent(new CustomEvent("lan-drop:tab-change", {detail: panelId}));
+}
+for (const [index, tab] of transferTabs.entries()) {
+  tab.addEventListener("click", () => {
+    selectTransferTab(tab);
+    history.replaceState(null, "", `#${tab.getAttribute("aria-controls")}`);
+  });
+  tab.addEventListener("keydown", event => {
+    let next;
+    if (event.key === "ArrowRight") next = (index + 1) % transferTabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + transferTabs.length) % transferTabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = transferTabs.length - 1;
+    else return;
+    event.preventDefault();
+    transferTabs[next].click();
+    transferTabs[next].focus();
+  });
+}
+function selectTabFromHash() {
+  selectTransferTab(transferTabs.find(tab => `#${tab.getAttribute("aria-controls")}` === location.hash) || transferTabs[0]);
+}
+window.addEventListener("hashchange", selectTabFromHash);
+selectTabFromHash();
+
 function notice(message, error = false) {
   clearTimeout(noticeTimer);
   const box = $("#notice");
@@ -67,6 +106,8 @@ async function refresh(initial = false) {
 }
 
 async function renderSpace() {
+  $("#text-link").value = state.address ? `http://${state.address}:${state.port}/text` : "請先連接區網";
+  $("#copy-text-link").disabled = !state.address;
   $("#space-count").textContent = `目前有 ${state.files.length} 個檔案可下載`;
   const link = state.address ? `http://${state.address}:${state.port}/downloads` : "";
   if (link && link === spaceLink && spaceQrUrl) return;
