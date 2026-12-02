@@ -6,8 +6,10 @@ import zipfile
 def package():
     root = Path(__file__).resolve().parent
     destination = root.parent / "lan_file_share_mac.zip"
-    files = [root / name for name in ("app.py", "requirements.txt", "start.command", "start.bat", "README.md", "test_app.py", "test_text.py", "package_mac.py", ".gitignore")]
-    files.extend(sorted((root / "static").glob("*")))
+    files = [root / name for name in ("app.py", "requirements.txt", "start.command", "start.bat", "start.sh", "README.md", "README.zh-TW.md",
+                                      "test_app.py", "test_text.py", "test_i18n.py", "package_mac.py", ".gitignore")]
+    for folder in ("static", "locales", "docs"):
+        files.extend(sorted(path for path in (root / folder).glob("*") if path.is_file()))
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for source in files:
             info = zipfile.ZipInfo.from_file(source, "lan_file_share/" + source.relative_to(root).as_posix())
