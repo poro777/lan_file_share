@@ -28,6 +28,29 @@ from qrcode.image.svg import SvgPathFillImage
 ROOT = Path(__file__).resolve().parent
 TEXT_LIMIT = 20000
 TEXT_HISTORY_LIMIT = 200
+LOCALES = {lang: json.loads((ROOT / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+           for lang in ("zh", "en")}
+TEMPLATE_KEY = re.compile(r"\{\{([\w.]+)\}\}")
+
+
+def pick_language(header):
+    """Chinese for zh* browsers, English for every other (or missing) preference."""
+    best, best_q = "", -1.0
+    for part in (header or "").split(","):
+        tag, _, params = part.strip().partition(";")
+        q = 1.0
+        for param in params.split(";"):
+            name, _, value = param.strip().partition("=")
+            if name == "q":
+                try:
+                    q = float(value)
+                except ValueError:
+                    q = 0.0
+        if tag and tag != "*" and q > best_q:
+            best, best_q = tag.lower(), q
+    return "zh" if best.startswith("zh") else "en"
+
+
 STATIC_FILES = {
     "style.css": "text/css; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
@@ -148,22 +171,22 @@ def fingerprint(info):
 def local_path(raw):
     """Accept Finder's Copy as Pathname, quoted paths, ~, and local file URLs."""
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 8192:
-        raise ValueError("請貼上這台電腦上的完整檔案或資料夾路徑。")
+        raise ValueError("err.path_required")
     value = raw.strip()
     if value[0:1] in ("'", '"') and value[-1:] == value[0:1]:
         value = value[1:-1]
     if value.startswith("file://"):
         url = urlsplit(value)
         if url.netloc not in ("", "localhost") or url.query or url.fragment:
-            raise ValueError("只接受這台電腦上的本機檔案網址。")
+            raise ValueError("err.path_remote_url")
         value = unquote(url.path)
         if os.name == "nt" and re.match(r"^/[A-Za-z]:/", value):
             value = value[1:]
     if any(ord(char) < 32 for char in value):
-        raise ValueError("路徑含有無法使用的字元。")
+        raise ValueError("err.path_bad_chars")
     path = Path(value).expanduser()
     if not path.is_absolute():
-        raise ValueError("請使用完整路徑，例如 /Users/你的名字/Downloads/檔案.pdf。")
+        raise ValueError("err.path_relative")
     return path.resolve(strict=True)
 
 
@@ -190,20 +213,20 @@ def create_folder_zip(folder, destination):
             total_size += info.st_size
             entries.append((source, False))
     if total_size * 1.02 + len(entries) * 1024 + 64 * 1024 * 1024 > shutil.disk_usage(destination.parent).free:
-        raise ValueError("暫存空間不足，無法建立這個資料夾的 ZIP。")
+        raise ValueError("err.zip_no_space")
     root_name = folder.name or "shared-folder"
     with zipfile.ZipFile(destination, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as archive:
         for source, is_directory in entries:
             # Refuse changes into symbolic links while the snapshot is being made.
             if source.is_symlink() or not source.resolve().is_relative_to(folder):
-                raise ValueError("資料夾內容在打包時變更，請重新分享。")
+                raise ValueError("err.zip_changed")
             relative = source.relative_to(folder).as_posix()
             name = root_name if relative == "." else root_name + "/" + relative
             if is_directory:
                 archive.writestr(name + "/", b"")
             else:
                 if not stat.S_ISREG(source.stat().st_mode):
-                    raise ValueError("資料夾內容在打包時變更，請重新分享。")
+                    raise ValueError("err.zip_changed")
                 archive.write(source, name)
 
 
@@ -288,8 +311,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    @property
+    def lang(self):
+        return pick_language(self.headers.get("Accept-Language"))
+
+    def t(self, key, **values):
+        text = LOCALES[self.lang].get(key, key)
+        return text.format(**values) if values else text
+
     def error(self, status, message):
-        self.reply(status, {"error": message})
+        # Messages are locale keys; anything else is passed through unchanged.
+        self.reply(status, {"error": self.t(message)})
 
     def local(self):
         try:
@@ -300,11 +332,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def authorized(self):
         if not self.local() or not secrets.compare_digest(self.headers.get("X-Admin-Token", ""), self.server.admin_token):
-            self.error(403, "請在分享主機的 localhost 網頁管理分享。")
+            self.error(403, "err.host_only")
             return False
         origin = self.headers.get("Origin")
         if origin and origin != "http://" + self.headers.get("Host", ""):
-            self.error(403, "不允許其他網站操作分享。")
+            self.error(403, "err.foreign_origin")
             return False
         return True
 
@@ -313,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if (not secrets.compare_digest(self.headers.get("X-Client-Token", ""), self.server.client_token)
                 or (origin and origin != "http://" + self.headers.get("Host", ""))):
-            self.error(403, "請重新整理這台主機提供的頁面，再試一次。")
+            self.error(403, "err.reload_page")
             return False
         return True
 
@@ -327,12 +359,19 @@ class Handler(BaseHTTPRequestHandler):
         return address if address in self.server.addresses else None
 
     def page(self, name, **values):
+        strings = LOCALES[self.lang]
         page = (ROOT / "static" / name).read_text(encoding="utf-8")
         panel = (ROOT / "static" / "text-panel.html").read_text(encoding="utf-8")
         page = page.replace("__TEXT_PANEL__", panel)
+        page = TEMPLATE_KEY.sub(lambda match: html.escape(strings[match.group(1)], quote=True), page)
+        # Data block for the page scripts; "<" is escaped so the JSON cannot close the element.
+        script_strings = {key[3:]: value for key, value in strings.items() if key.startswith("js.")}
+        script_strings["lang"] = strings["html_lang"]
+        values["I18N"] = json.dumps(script_strings, ensure_ascii=False).replace("<", "\\u003c")
         for key, value in values.items():
             page = page.replace(f"__{key}__", value)
-        return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        return self.reply(200, page.encode("utf-8"), "text/html; charset=utf-8",
+                          {"Content-Language": strings["html_lang"], "Vary": "Accept-Language"})
 
     def redirect(self, location):
         return self.reply(302, b"", headers={"Location": location})
@@ -387,18 +426,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             address = self.lan_address(query)
             if not address:
-                return self.error(400, "請選擇有效的區網 IP。")
+                return self.error(400, "err.bad_ip")
             token = query.get("token", [""])[0]
             if token:
                 if not self.get_file(token):
-                    return self.error(404, "分享已結束。")
+                    return self.error(404, "err.share_ended")
                 link, filename = f"http://{address}:{self.server.server_port}/s/{token}", "share-qr.svg"
             else:
                 link, filename = f"http://{address}:{self.server.server_port}/space", "lan-drop-qr.svg"
             qr = qrcode.make(link, image_factory=SvgPathFillImage, border=4)
             return self.reply(200, qr.to_string(), "image/svg+xml",
                               {"Content-Disposition": f'attachment; filename="{filename}"'})
-        return self.error(404, "找不到此頁面。")
+        return self.error(404, "err.not_found")
 
     def text_history(self, query):
         try:
@@ -406,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             if after < 0:
                 raise ValueError
         except ValueError:
-            return self.error(400, "對話更新位置不正確。")
+            return self.error(400, "err.bad_after")
         with self.server.lock:
             if query.get("session", [""])[0] != self.server.text_session or after > self.server.message_sequence:
                 after = 0
@@ -417,24 +456,33 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, data)
 
     def download_page(self, item):
+        t, esc = self.t, html.escape
         if item:
-            title = html.escape(item["name"])
+            title = esc(item["name"])
             size = f'{item["size"] / 1024 / 1024:.2f} MB' if item["size"] >= 1024 * 1024 else f'{item["size"]:,} bytes'
-            content = f'<div class="download-icon">↓</div><p class="eyebrow">來自同一區網的分享</p><h1>{title}</h1><p class="muted">{size} · 檔案由對方的電腦提供</p><a class="button primary download-button" href="/download/{item["token"]}">下載檔案 <span>↓</span></a><p class="hint">下載期間，請保持分享電腦開啟。</p>'
+            content = (f'<div class="download-icon">↓</div><p class="eyebrow">{esc(t("dl.eyebrow"))}</p><h1>{title}</h1>'
+                       f'<p class="muted">{esc(t("dl.provided", size=size))}</p>'
+                       f'<a class="button primary download-button" href="/download/{item["token"]}">{esc(t("dl.button"))} <span>↓</span></a>'
+                       f'<p class="hint">{esc(t("dl.keep_open"))}</p>')
         else:
-            content = '<div class="download-icon">×</div><h1>分享已結束</h1><p class="muted">檔案已移除或變更、連結已到期，或分享程式已重新啟動。</p><p class="hint">請向分享者取得新的 QR Code。</p>'
-        content += '<nav class="download-links"><a class="text-button" href="/space">查看所有檔案 →</a><a class="text-button" href="/space#text">文字快傳 →</a></nav>'
-        return f'<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>區網快傳 · 下載</title><link rel="stylesheet" href="/static/style.css"></head><body class="download-body"><main class="download-card">{content}</main></body></html>'
+            content = (f'<div class="download-icon">×</div><h1>{esc(t("dl.ended_title"))}</h1>'
+                       f'<p class="muted">{esc(t("dl.ended_text"))}</p><p class="hint">{esc(t("dl.ended_hint"))}</p>')
+        content += (f'<nav class="download-links"><a class="text-button" href="/space">{esc(t("dl.all_files"))}</a>'
+                    f'<a class="text-button" href="/space#text">{esc(t("dl.text"))}</a></nav>')
+        return (f'<!doctype html><html lang="{t("html_lang")}"><head><meta charset="utf-8">'
+                f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(t("dl.title"))}</title>'
+                f'<link rel="stylesheet" href="/static/style.css"></head><body class="download-body">'
+                f'<main class="download-card">{content}</main></body></html>')
 
     def download(self, item):
         try:
             source = item["path"].open("rb")
         except OSError:
-            return self.error(404, "分享已結束。")
+            return self.error(404, "err.share_ended")
         with source:
             if not item["owned"] and fingerprint(os.fstat(source.fileno())) != item["fingerprint"]:
                 self.server.remove(item["token"])
-                return self.error(410, "原始檔案已變更，請向分享者取得新連結。")
+                return self.error(410, "err.source_changed")
             size = item["size"]
             start, end, partial = 0, size - 1, False
             value = self.headers.get("Range")
@@ -495,16 +543,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.share_path()
         if len(parts) == 5 and parts[:3] == ["api", "host", "files"] and parts[4] == "reveal":
             return self.reveal(parts[3])
-        return self.error(404, "找不到此操作。")
+        return self.error(404, "err.no_action")
 
     def reveal(self, token):
         item = self.get_file(token)
         if not item:
-            return self.error(404, "分享已結束。")
+            return self.error(404, "err.share_ended")
         try:
             reveal_in_file_manager(item["location"])
         except OSError:
-            return self.error(500, "無法開啟檔案位置，請複製路徑後手動前往。")
+            return self.error(500, "err.reveal_failed")
         return self.reply(200, {"revealed": True})
 
     def receive_text(self):
@@ -527,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
             text.encode("utf-8")
             sender.encode("utf-8")
         except (ValueError, UnicodeError):
-            return self.error(400, "請傳送 1 至 20,000 字的文字，顯示名稱最多 40 字。")
+            return self.error(400, "err.bad_text")
         with self.server.lock:
             self.server.message_sequence += 1
             item = {"id": self.server.message_sequence, "text": text,
@@ -550,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Transfer-Encoding"):
                 raise ValueError
         except ValueError:
-            return self.error(400, "檔名、檔案大小或有效時間不正確。")
+            return self.error(400, "err.bad_upload")
         token = secrets.token_urlsafe(24)
         directory = None
         path = None
@@ -560,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
             storage = self.server.upload_storage if persistent else self.server.storage
             storage.mkdir(parents=True, exist_ok=True)
             if length + 64 * 1024 * 1024 > shutil.disk_usage(storage).free:
-                return self.error(413, "電腦儲存空間不足，請選擇較小的檔案。")
+                return self.error(413, "err.disk_full")
             if persistent:
                 # Keep a readable, portable filename; unique directories prevent overwrites.
                 saved_name = re.sub(r'[<>:"/\\|?*]', "_", name).strip(" .") or "file"
@@ -579,7 +627,7 @@ class Handler(BaseHTTPRequestHandler):
                 while remaining:
                     chunk = self.rfile.read(min(1024 * 1024, remaining))
                     if not chunk:
-                        raise ConnectionError("上傳中斷")
+                        raise ConnectionError("upload interrupted")
                     target.write(chunk)
                     remaining -= len(chunk)
             if persistent:
@@ -599,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
         # A disconnected client after commit must not delete a completed upload.
         try:
             if failed:
-                return self.error(400, "上傳失敗或已取消，請重試。")
+                return self.error(400, "err.upload_failed")
             return self.reply(201, public_item(item))
         except OSError:
             pass
@@ -611,13 +659,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "-1"))
             if not 0 < length <= 16384 or self.headers.get("Transfer-Encoding"):
-                raise ValueError("路徑資料不正確或過長。")
+                raise ValueError("err.path_data")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
-                raise ValueError("路徑資料不正確。")
+                raise ValueError("err.path_data")
             hours = data.get("hours", 24)
             if type(hours) is not int or hours not in (0, 1, 24):
-                raise ValueError("有效時間不正確。")
+                raise ValueError("err.bad_hours")
             source = local_path(data.get("path"))
             if source.is_file():
                 # Verify readability now, instead of publishing a broken download.
@@ -626,22 +674,22 @@ class Handler(BaseHTTPRequestHandler):
                 item = self.server.register(source, source.name, hours, owned=False, kind="direct")
             elif source.is_dir():
                 if source == self.server.storage or self.server.storage.is_relative_to(source):
-                    raise ValueError("此資料夾包含程式的暫存區，請選擇其中要分享的子資料夾。")
+                    raise ValueError("err.path_contains_storage")
                 archive_path = self.server.storage / secrets.token_urlsafe(24)
                 create_folder_zip(source, archive_path)
                 item = self.server.register(archive_path, (source.name or "shared-folder") + ".zip", hours,
                                             owned=True, kind="folder", location=source)
                 archive_registered = True
             else:
-                raise ValueError("只支援一般檔案與資料夾。")
+                raise ValueError("err.path_kind")
         except FileNotFoundError:
-            error_response = (404, "找不到這個路徑，請確認它存在於執行分享程式的這台電腦。")
+            error_response = (404, "err.path_missing")
         except PermissionError:
-            error_response = (403, "程式沒有讀取權限。Mac 請確認已允許終端機或 Python 存取該資料夾。")
+            error_response = (403, "err.path_denied")
         except (ValueError, UnicodeError, RuntimeError) as exc:
-            error_response = (400, str(exc))
+            error_response = (400, str(exc) if str(exc) in LOCALES["en"] else "err.path_data")
         except OSError:
-            error_response = (400, "無法讀取路徑或建立 ZIP，請檢查權限、可用空間與檔案是否仍存在。")
+            error_response = (400, "err.path_unreadable")
         finally:
             if archive_path and not archive_registered:
                 archive_path.unlink(missing_ok=True)
@@ -654,7 +702,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         parts = urlsplit(self.path).path.strip("/").split("/")
         if len(parts) != 4 or parts[:3] != ["api", "host", "files"]:
-            return self.error(404, "找不到此操作。")
+            return self.error(404, "err.no_action")
         removed = self.server.remove(parts[3])
         return self.reply(200 if removed else 404, {"removed": removed})
 

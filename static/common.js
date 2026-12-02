@@ -4,6 +4,13 @@ export const $$ = (selector, root = document) => [...root.querySelectorAll(selec
 export const meta = name => $(`meta[name="${name}"]`).content;
 export const LARGE_FILE = 100 * 1024 * 1024;
 
+// UI strings come from the server-rendered data block (language chosen from Accept-Language).
+const STRINGS = JSON.parse(document.getElementById("i18n")?.textContent || "{}");
+export const LANG = STRINGS.lang || "en";
+export function t(key, values = {}) {
+  return (STRINGS[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => (name in values ? values[name] : match));
+}
+
 export function bytes(size) {
   if (!size) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -12,7 +19,7 @@ export function bytes(size) {
 }
 
 export function dateTime(seconds) {
-  return new Date(seconds * 1000).toLocaleString("zh-TW", {hour12: false});
+  return new Date(seconds * 1000).toLocaleString(LANG.startsWith("zh") ? "zh-TW" : undefined, {hour12: false});
 }
 
 let noticeTimer;
@@ -31,7 +38,9 @@ function manualCopy(text) {
   if (!copyDialog) {
     copyDialog = document.createElement("dialog");
     copyDialog.className = "copy-dialog";
-    copyDialog.innerHTML = '<label for="copy-content">請選取文字，使用系統的複製功能。</label><textarea id="copy-content" rows="8" readonly></textarea><button type="button" class="copy-button">關閉</button>';
+    copyDialog.innerHTML = '<label for="copy-content"></label><textarea id="copy-content" rows="8" readonly></textarea><button type="button" class="copy-button"></button>';
+    $("label", copyDialog).textContent = t("copy_manual");
+    $("button", copyDialog).textContent = t("close");
     $("button", copyDialog).addEventListener("click", () => copyDialog.close());
     document.body.append(copyDialog);
   }
@@ -42,7 +51,7 @@ function manualCopy(text) {
   field.select();
 }
 
-export async function copyText(text, label = "已複製。") {
+export async function copyText(text, label = t("copied")) {
   try {
     if (!navigator.clipboard || !window.isSecureContext) throw new Error("Clipboard unavailable");
     await navigator.clipboard.writeText(text);
@@ -122,10 +131,10 @@ export function sendFile(url, file, headers, onProgress) {
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch (_) { /* Generic message below. */ }
-      xhr.status === 201 ? resolve(data) : reject(new Error(data.error || "上傳失敗，請重試。"));
+      xhr.status === 201 ? resolve(data) : reject(new Error(data.error || t("upload_failed")));
     };
-    xhr.onerror = () => reject(new Error("連線中斷，請確認主機程式仍在執行。"));
-    xhr.onabort = () => reject(new Error("已取消上傳。"));
+    xhr.onerror = () => reject(new Error(t("connection_lost")));
+    xhr.onabort = () => reject(new Error(t("upload_cancelled")));
     xhr.send(file);
   });
   return {promise, abort: () => xhr.abort()};

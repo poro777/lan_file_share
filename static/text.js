@@ -1,5 +1,5 @@
 // Shared text conversation: newest message on top, the page grows instead of an inner scroll area.
-import {$, meta, copyText, dateTime} from "/static/common.js";
+import {$, meta, t, LANG, copyText, dateTime} from "/static/common.js";
 
 const token = meta("client-token");
 const conversation = $("#conversation");
@@ -31,9 +31,9 @@ function messageElement(message, fresh) {
   const copy = document.createElement("button");
   copy.type = "button";
   copy.className = "copy-button";
-  copy.textContent = "複製";
-  copy.setAttribute("aria-label", `複製 ${message.sender} 的訊息`);
-  copy.addEventListener("click", () => copyText(message.text, "訊息已複製。"));
+  copy.textContent = t("copy");
+  copy.setAttribute("aria-label", t("copy_message_label", {sender: message.sender}));
+  copy.addEventListener("click", () => copyText(message.text, t("message_copied")));
   heading.append(sender, time, copy);
   const body = document.createElement("p");
   body.className = "message-text";
@@ -49,7 +49,7 @@ async function refreshText() {
   try {
     const query = new URLSearchParams({after: String(latestId), session});
     const response = await fetch(`/api/text?${query}`, {cache: "no-store", signal: AbortSignal.timeout(10000)});
-    if (!response.ok) throw new Error("無法更新對話");
+    if (!response.ok) throw new Error("refresh failed");
     const data = await response.json();
     const reset = session !== data.session;
     if (reset) conversation.querySelectorAll(".text-message").forEach(item => item.remove());
@@ -61,9 +61,9 @@ async function refreshText() {
     $("#text-empty").hidden = data.latest_id > 0;
     latestId = data.latest_id;
     session = data.session;
-    $("#text-connection").textContent = "已連線 · 自動同步";
+    $("#text-connection").textContent = t("text_connected");
   } catch (_) {
-    $("#text-connection").textContent = "連線中斷 · 正在重試";
+    $("#text-connection").textContent = t("text_retrying");
   } finally {
     refreshing = false;
   }
@@ -72,10 +72,10 @@ async function refreshText() {
 try { senderInput.value = localStorage.getItem("lan-drop-sender") || document.body.dataset.sender || ""; }
 catch (_) { senderInput.value = document.body.dataset.sender || ""; }
 
-input.addEventListener("input", () => { $("#text-length").textContent = `${input.value.length.toLocaleString("zh-TW")} / 20,000`; });
+input.addEventListener("input", () => { $("#text-length").textContent = `${input.value.length.toLocaleString(LANG)} / 20,000`; });
 // PC (mouse/trackpad): Enter sends, Shift+Enter adds a line. Touch keyboards keep Enter as a newline.
 const desktop = window.matchMedia("(pointer: fine)").matches;
-if (desktop) $("#text-help-keys").textContent = "Enter 傳送；Shift + Enter 換行。";
+if (desktop) $("#text-help-keys").textContent = t("keys_desktop");
 input.addEventListener("keydown", event => {
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
   if ((desktop && !event.shiftKey) || event.ctrlKey || event.metaKey) {
@@ -88,8 +88,8 @@ $("#text-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (sending) return;
   const text = input.value;
-  if (!text.trim()) { feedback("請先輸入要傳送的文字。", true); input.focus(); return; }
-  const sender = senderInput.value.trim() || "訪客";
+  if (!text.trim()) { feedback(t("text_required"), true); input.focus(); return; }
+  const sender = senderInput.value.trim() || t("sender_default");
   sending = true;
   $("#send-text").disabled = true;
   feedback("");
@@ -99,14 +99,14 @@ $("#text-form").addEventListener("submit", async event => {
       body: JSON.stringify({text, sender}), signal: AbortSignal.timeout(10000)
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "傳送失敗，請稍後再試。");
+    if (!response.ok) throw new Error(data.error || t("send_failed"));
     if (input.value === text) { input.value = ""; input.dispatchEvent(new Event("input")); }
     try { localStorage.setItem("lan-drop-sender", sender); } catch (_) { /* Storage may be disabled. */ }
     await refreshText();
     input.focus();
   } catch (error) {
     feedback(error.name === "TimeoutError" || error.name === "TypeError"
-      ? "連線中斷，文字已保留；請先查看對話確認是否送達，再重試。" : error.message, true);
+      ? t("send_lost") : error.message, true);
   } finally {
     sending = false;
     $("#send-text").disabled = false;

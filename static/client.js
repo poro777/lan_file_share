@@ -1,5 +1,5 @@
 // LAN client page: download space (with drag/click upload) and the shared text tab.
-import {$, meta, bytes, dateTime, setupTabs, setupDropzone, sendFile} from "/static/common.js";
+import {$, meta, t, bytes, dateTime, setupTabs, setupDropzone, sendFile} from "/static/common.js";
 
 const token = meta("client-token");
 let refreshing = false;
@@ -24,26 +24,26 @@ async function refreshDownloads() {
         const row = $("#download-template").content.firstElementChild.cloneNode(true);
         $(".file-name", row).textContent = file.name;
         const parts = [bytes(file.size)];
-        if (file.kind === "folder") parts.push("資料夾 ZIP");
-        if (file.kind === "saved") parts.push("區網上傳");
-        parts.push(file.expires_at ? `有效至 ${dateTime(file.expires_at)}` : "有效至主機程式關閉");
+        if (file.kind === "folder") parts.push(t("kind_folder_badge"));
+        if (file.kind === "saved") parts.push(t("kind_saved_badge"));
+        parts.push(file.expires_at ? t("valid_until", {time: dateTime(file.expires_at)}) : t("until_host_close"));
         $(".file-meta", row).textContent = parts.join(" · ");
         const link = $("a", row);
         link.href = `/download/${encodeURIComponent(file.token)}`;
-        link.setAttribute("aria-label", `下載 ${file.name}`);
+        link.setAttribute("aria-label", t("download_label", {name: file.name}));
         return row;
       }));
       lastFiles = signature;
     }
-    $("#download-count").textContent = `${files.length} 個檔案`;
-    status.textContent = "目前沒有可下載的檔案。可以先上傳，或請主機新增分享。";
+    $("#download-count").textContent = t("file_count", {n: files.length});
+    status.textContent = t("no_files");
     status.hidden = files.length > 0;
   } catch (_) {
     // Hide stale links when the server cannot confirm they still exist.
     $("#downloads-list").replaceChildren();
     $("#download-count").textContent = "";
     lastFiles = "";
-    status.textContent = "無法取得檔案清單。請確認與主機連上同一區網，並按重新整理。";
+    status.textContent = t("list_failed");
     status.hidden = false;
   } finally {
     refreshing = false;
@@ -56,7 +56,7 @@ async function upload(files, folders = []) {
   const message = $("#upload-message");
   if (folders.length) {
     message.hidden = false;
-    message.textContent = `已略過資料夾「${folders.join("」「")}」，請改選資料夾內的檔案。`;
+    message.textContent = t("skipped_folders", {names: folders.join(t("name_separator"))});
   }
   if (!files.length || busy) return;
   busy = true;
@@ -65,7 +65,7 @@ async function upload(files, folders = []) {
   $("#dropzone").classList.add("disabled");
   $("#upload-status").hidden = false;
   message.hidden = false;
-  message.textContent = "正在上傳，請保持此頁開啟。";
+  message.textContent = t("uploading");
   let completed = 0;
   try {
     for (const file of files) {
@@ -76,17 +76,17 @@ async function upload(files, folders = []) {
       active = sendFile(`/api/files?name=${encodeURIComponent(file.name)}`, file, {"X-Client-Token": token}, ratio => {
         const percent = Math.round(ratio * 100);
         $("#upload-progress").value = percent;
-        $("#upload-percent").textContent = percent === 100 ? "正在儲存…" : `${percent}%`;
+        $("#upload-percent").textContent = percent === 100 ? t("saving") : `${percent}%`;
       });
       await active.promise;
       completed++;
       await refreshDownloads();
     }
     message.textContent = cancelled
-      ? `已停止上傳，${completed} 個已完成的檔案會保留。`
-      : `${completed} 個檔案已上傳到主機，可在下方清單下載。`;
+      ? t("upload_stopped", {n: completed})
+      : t("uploaded_client", {n: completed});
   } catch (error) {
-    message.textContent = `${error.message}（本批已完成 ${completed} / ${files.length} 個）`;
+    message.textContent = t("upload_partial", {message: error.message, n: completed, total: files.length});
   } finally {
     active = null;
     busy = false;

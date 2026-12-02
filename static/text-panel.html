@@ -1,22 +1,22 @@
 <div class="text-layout">
   <section class="panel compose-panel" aria-labelledby="compose-title">
-    <div class="section-heading"><h2 id="compose-title">傳送文字</h2><span id="text-connection" class="count" role="status">正在連線…</span></div>
+    <div class="section-heading"><h2 id="compose-title">{{compose_title}}</h2><span id="text-connection" class="count" role="status">{{text_connecting}}</span></div>
     <form id="text-form" class="text-form">
-      <textarea id="text-input" rows="4" maxlength="20000" placeholder="在這裡貼上文字、網址或程式碼…" aria-label="要傳送的文字" aria-describedby="text-help" required></textarea>
+      <textarea id="text-input" rows="4" maxlength="20000" placeholder="{{text_placeholder}}" aria-label="{{text_label}}" aria-describedby="text-help" required></textarea>
       <div class="compose-actions">
-        <label class="sender-field"><span>顯示名稱</span><input id="text-sender" type="text" maxlength="40" placeholder="例如：手機、Mac" autocomplete="nickname"></label>
+        <label class="sender-field"><span>{{sender_label}}</span><input id="text-sender" type="text" maxlength="40" placeholder="{{sender_placeholder}}" autocomplete="nickname"></label>
         <span id="text-length" class="muted">0 / 20,000</span>
-        <button id="send-text" class="button primary" type="submit">傳送 ↑</button>
+        <button id="send-text" class="button primary" type="submit">{{send}}</button>
       </div>
-      <p id="text-help" class="hint"><span id="text-help-keys">Enter 換行；Ctrl／⌘ + Enter 傳送。</span>所有連到這台主機的裝置共用同一段對話，保留最近 200 則，程式關閉後清空。</p>
+      <p id="text-help" class="hint"><span id="text-help-keys">{{keys_mobile}}</span>{{text_help}}</p>
       <p id="text-feedback" class="text-feedback" role="status" aria-live="polite" hidden></p>
     </form>
   </section>
   <section class="conversation-panel" aria-labelledby="conversation-title">
-    <h2 id="conversation-title" class="visually-hidden">共用對話（新的在上）</h2>
-    <div id="conversation" class="conversation" role="log" aria-label="所有裝置共用的對話，新訊息在最上方" aria-live="polite" aria-relevant="additions">
-      <p id="text-empty" class="conversation-empty">尚未有文字。傳送第一則訊息，讓另一台裝置接收。</p>
+    <h2 id="conversation-title" class="visually-hidden">{{conversation_title}}</h2>
+    <div id="conversation" class="conversation" role="log" aria-label="{{conversation_label}}" aria-live="polite" aria-relevant="additions">
+      <p id="text-empty" class="conversation-empty">{{text_empty}}</p>
     </div>
   </section>
-  <noscript><p class="muted">請啟用 JavaScript 以讀取及傳送文字。</p></noscript>
+  <noscript><p class="muted">{{noscript_text}}</p></noscript>
 </div>

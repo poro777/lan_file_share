@@ -200,3 +200,6 @@ footer{border-top:1px solid #e1e5e9;padding:22px 0 30px;display:flex;justify-con
   footer{flex-direction:column}
 }
 @media(prefers-reduced-motion:reduce){.path-status:before,.text-message.fresh{animation:none}}
+/* Latin text needs less tracking than CJK. */
+html[lang="en"] .eyebrow{letter-spacing:.6px}
+html[lang="en"] .brand-sub{letter-spacing:1px}
