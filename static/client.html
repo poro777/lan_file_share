@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="client-token" content="__CLIENT_TOKEN__">
+  <meta name="theme-color" content="#f5f6f8">
+  <title>區網快傳 · LAN DROP</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/client.js" type="module"></script>
+  <script src="/static/text.js" type="module"></script>
+</head>
+<body>
+  <div class="shell client-shell">
+    <header class="topbar">
+      <a class="brand" href="/space"><span class="brand-icon">↗</span><span>LAN DROP<span class="brand-sub">區網快傳</span></span></a>
+      <div class="host-tabs" role="tablist" aria-label="快傳功能">
+        <button id="tab-files" type="button" role="tab" data-hash="files" aria-selected="true" aria-controls="file-transfer" tabindex="0">下載空間</button>
+        <button id="tab-text" type="button" role="tab" data-hash="text" aria-selected="false" aria-controls="text-transfer" tabindex="-1">文字快傳</button>
+      </div>
+    </header>
+    <main>
+      <section id="file-transfer" role="tabpanel" aria-labelledby="tab-files">
+        <label class="dropzone client-drop" id="dropzone" for="file-input">
+          <input type="file" id="file-input" multiple>
+          <span class="upload-icon" aria-hidden="true">↑</span>
+          <span><strong>上傳檔案到主機</strong><span class="muted drop-desc">點擊選擇，或把檔案拖曳到這裡</span></span>
+        </label>
+        <div id="upload-status" class="upload-status" hidden>
+          <div class="progress-label"><span id="upload-name"></span><span id="upload-percent">0%</span></div>
+          <progress id="upload-progress" max="100" value="0" aria-label="目前檔案上傳進度"></progress>
+          <button class="text-button" id="cancel-upload" type="button">取消上傳</button>
+          <p class="hint">請保持此頁開啟、裝置喚醒；中斷後需重新上傳。</p>
+        </div>
+        <p id="upload-message" class="muted" role="status" aria-live="polite" hidden></p>
+
+        <section class="panel" aria-labelledby="downloads-title">
+          <div class="section-heading"><h2 id="downloads-title">可下載的檔案</h2><span class="count" id="download-count"></span><button id="refresh-downloads" class="copy-button" type="button">重新整理</button></div>
+          <p id="downloads-status" class="muted" role="status" aria-live="polite">正在取得檔案清單…</p>
+          <div id="downloads-list" class="downloads-list"></div>
+          <noscript><p class="muted">請啟用 JavaScript 以上傳檔案與查看下載清單。</p></noscript>
+        </section>
+      </section>
+      <section id="text-transfer" role="tabpanel" aria-labelledby="tab-text" hidden>
+        __TEXT_PANEL__
+      </section>
+    </main>
+    <footer><span>LAN DROP <span class="footer-dot">/</span> 簡單分享，近在身邊。</span><span>僅在同一區網之間</span></footer>
+  </div>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <template id="download-template">
+    <article class="download-row">
+      <div class="file-icon" aria-hidden="true">↓</div>
+      <div class="file-details"><h3 class="file-name"></h3><p class="file-meta"></p></div>
+      <a class="button primary">下載 ↓</a>
+    </article>
+  </template>
+</body>
+</html>

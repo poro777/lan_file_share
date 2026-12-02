@@ -35,7 +35,7 @@ class TextIntegrationTests(unittest.TestCase):
 
     def send(self, data, host="192.168.1.42"):
         return self.request("POST", "/api/text", json.dumps(data, ensure_ascii=False).encode("utf-8"),
-                            {"Content-Type": "application/json", "X-Text-Token": self.server.text_token,
+                            {"Content-Type": "application/json", "X-Client-Token": self.server.client_token,
                              "Host": host, "Origin": "http://" + host})
 
     def history(self, **query):
@@ -43,38 +43,42 @@ class TextIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         return json.loads(body)
 
-    def test_lan_pages_link_to_same_conversation_without_admin_credentials(self):
-        status, headers, page = self.request("GET", "/text", headers={"Host": "192.168.1.42"})
+    def test_client_page_has_text_tab_without_admin_credentials(self):
+        status, headers, page = self.request("GET", "/space", headers={"Host": "192.168.1.42"})
         self.assertEqual(status, 200)
-        self.assertIn(self.server.text_token.encode(), page)
+        self.assertIn(self.server.client_token.encode(), page)
         self.assertNotIn(self.server.admin_token.encode(), page)
-        self.assertNotIn(self.server.upload_token.encode(), page)
-        self.assertIn(b'href="/downloads"', page)
-        self.assertIn(b'id="text-input"', page)
+        self.assertIn(b'id="tab-text"', page)
+        self.assertEqual(page.count(b'id="text-input"'), 1)
+        self.assertIn(b'src="/static/text.js" type="module"', page)
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
-        for route in ("/downloads", "/s/missing"):
-            self.assertIn(b'href="/text"', self.request("GET", route)[2])
-        self.assertEqual(self.request("GET", "/text.js")[0], 200)
         self.assertNotIn(b"__TEXT_", page)
-        page = self.request("GET", "/text?host=192.168.2.42")[2]
-        self.assertIn(f'http://192.168.2.42:{self.server.server_port}/text'.encode(), page)
+        status, headers, _ = self.request("GET", "/text")
+        self.assertEqual((status, headers["Location"]), (302, "/space#text"))
+        for route in ("/s/missing",):
+            page = self.request("GET", route)[2]
+            self.assertIn(b'href="/space"', page)
+            self.assertIn(b'href="/space#text"', page)
+        self.assertEqual(self.request("GET", "/static/text.js")[0], 200)
 
     def test_host_home_embeds_shared_conversation_and_keeps_management_local(self):
         status, _, page = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn(self.server.text_token.encode(), page)
+        self.assertIn(self.server.client_token.encode(), page)
         self.assertIn(self.server.admin_token.encode(), page)
         self.assertIn(b'role="tablist"', page)
-        self.assertIn(b'id="tab-files" type="button" role="tab" aria-selected="true" aria-controls="file-transfer"', page)
-        self.assertIn(b'id="tab-text" type="button" role="tab" aria-selected="false" aria-controls="text-transfer"', page)
-        self.assertIn(b'id="file-transfer" role="tabpanel"', page)
-        self.assertIn(b'id="text-transfer" class="host-text-transfer" role="tabpanel" aria-labelledby="tab-text" tabindex="0" hidden', page)
-        self.assertIn(b'src="/text.js" type="module"', page)
+        self.assertIn(b'aria-selected="true" aria-controls="file-transfer"', page)
+        self.assertIn(b'aria-selected="false" aria-controls="text-transfer"', page)
+        self.assertIn(b'id="text-transfer" role="tabpanel" aria-labelledby="tab-text" hidden', page)
+        # The space QR lives outside both tab panels so switching tabs never hides it.
+        self.assertLess(page.index(b'id="space-qr"'), page.index(b'role="tablist"'))
+        self.assertIn(b'src="/static/text.js" type="module"', page)
         self.assertIn(b'id="file-input"', page)
+        self.assertIn(b'id="large-hint"', page)
         self.assertEqual(page.count(b'id="text-input"'), 1)
         self.assertEqual(page.count(b'id="conversation"'), 1)
-        self.assertNotIn(b"__TEXT_", page)
-        self.assertEqual(self.request("GET", "/", headers={"Host": "192.168.1.42"})[0], 403)
+        self.assertNotIn(b"__", page)
+        self.assertEqual(self.request("GET", "/", headers={"Host": "192.168.1.42"})[0], 302)
 
     def test_two_platforms_share_unicode_multiline_and_incremental_history(self):
         payload = {"text": "第一行\nhttps://example.com/?a=1&b=2\n<script>alert('x')</script> 😀", "sender": "手機"}
@@ -92,22 +96,22 @@ class TextIntegrationTests(unittest.TestCase):
         self.assertEqual(self.history(after=update["latest_id"], session=update["session"])["messages"], [])
         self.assertEqual(len(self.history()["messages"]), 2)
 
-    def test_writes_require_text_token_and_same_origin(self):
+    def test_writes_require_client_token_and_same_origin(self):
         body = b'{"text":"blocked"}'
         base = {"Content-Type": "application/json", "Host": "192.168.1.42"}
-        for extra in ({}, {"X-Text-Token": self.server.admin_token},
-                      {"X-Text-Token": self.server.text_token, "Origin": "http://other.example"}):
+        for extra in ({}, {"X-Client-Token": self.server.admin_token},
+                      {"X-Client-Token": self.server.client_token, "Origin": "http://other.example"}):
             self.assertEqual(self.request("POST", "/api/text", body, {**base, **extra})[0], 403)
         self.assertEqual(self.history()["messages"], [])
         self.assertEqual(self.send({"text": "allowed"})[0], 201)
-        self.assertEqual(self.request("GET", "/api/files", headers={"Host": "192.168.1.42", "X-Admin-Token": self.server.text_token})[0], 403)
+        self.assertEqual(self.request("GET", "/api/host/state", headers={"Host": "192.168.1.42", "X-Admin-Token": self.server.client_token})[0], 403)
 
     def test_invalid_and_oversized_messages_do_not_enter_history(self):
         for data in (None, [], {"text": " \n\t"}, {"text": 12}, {"text": "x" * (app.TEXT_LIMIT + 1)},
                      {"text": "hello", "sender": []}, {"text": "hello", "sender": "x" * 41},
                      {"text": "hello", "sender": "name\n"}):
             self.assertEqual(self.send(data)[0], 400, repr(data)[:100])
-        headers = {"Content-Type": "application/json", "X-Text-Token": self.server.text_token}
+        headers = {"Content-Type": "application/json", "X-Client-Token": self.server.client_token}
         for body in (b"{", b'{"text":"\\ud800"}', b"x" * (128 * 1024 + 1)):
             self.assertEqual(self.request("POST", "/api/text", body, headers)[0], 400)
         self.assertEqual(self.history()["messages"], [])
@@ -130,7 +134,7 @@ class TextIntegrationTests(unittest.TestCase):
         try:
             self.assertEqual(restarted.messages, [])
             self.assertNotEqual(restarted.text_session, self.server.text_session)
-            self.assertNotEqual(restarted.text_token, self.server.text_token)
+            self.assertNotEqual(restarted.client_token, self.server.client_token)
         finally:
             restarted.server_close()
 

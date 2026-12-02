@@ -1,94 +1,46 @@
-"use strict";
-const $ = selector => document.querySelector(selector);
-const token = $('meta[name="text-token"]').content;
+// Shared text conversation: newest message on top, the page grows instead of an inner scroll area.
+import {$, meta, copyText, dateTime} from "/static/common.js";
+
+const token = meta("client-token");
 const conversation = $("#conversation");
 const input = $("#text-input");
+const senderInput = $("#text-sender");
 let session = "";
 let latestId = 0;
 let refreshing = false;
 let sending = false;
 
 function feedback(message, error = false) {
-  $("#text-feedback").textContent = message;
-  $("#text-feedback").classList.toggle("text-error", error);
-  $("#text-feedback").hidden = false;
+  const box = $("#text-feedback");
+  box.textContent = message;
+  box.classList.toggle("text-error", error);
+  box.hidden = !message;
 }
 
-async function copyText(text, field) {
-  try {
-    if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-    await navigator.clipboard.writeText(text);
-    feedback("已複製。");
-  } catch (_) {
-    // LAN HTTP often has no Clipboard API. Keep a native, selectable fallback.
-    const temporary = !field;
-    if (temporary) {
-      field = document.createElement("textarea");
-      field.className = "copy-fallback";
-      field.value = text;
-      field.readOnly = true;
-      document.body.append(field);
-    }
-    field.focus();
-    field.select();
-    field.setSelectionRange(0, field.value.length);
-    let copied = false;
-    try { copied = document.execCommand("copy"); } catch (_) { /* Manual selection below. */ }
-    if (temporary) field.remove();
-    if (copied) feedback("已複製。");
-    else if (!temporary) feedback("已選取網址，請使用系統的複製功能。");
-    else {
-      $("#copy-content").value = text;
-      $("#copy-dialog").showModal();
-      $("#copy-content").focus();
-      $("#copy-content").select();
-    }
-  }
-}
-
-// A selectable dialog supports copying on browsers that block both copy APIs.
-const dialog = document.createElement("dialog");
-dialog.id = "copy-dialog";
-dialog.className = "copy-dialog";
-const copyLabel = document.createElement("label");
-copyLabel.htmlFor = "copy-content";
-copyLabel.textContent = "請選取文字，使用系統的複製功能。";
-const copyContent = document.createElement("textarea");
-copyContent.id = "copy-content";
-copyContent.readOnly = true;
-copyContent.rows = 8;
-const closeCopy = document.createElement("button");
-closeCopy.type = "button";
-closeCopy.className = "copy-button";
-closeCopy.textContent = "關閉";
-closeCopy.addEventListener("click", () => dialog.close());
-dialog.append(copyLabel, copyContent, closeCopy);
-document.body.append(dialog);
-
-function appendMessage(message) {
+function messageElement(message, fresh) {
   const article = document.createElement("article");
-  article.className = "text-message";
+  article.className = fresh ? "panel text-message fresh" : "panel text-message";
   article.dataset.id = message.id;
   const heading = document.createElement("div");
   heading.className = "message-heading";
   const sender = document.createElement("strong");
   sender.textContent = message.sender;
   const time = document.createElement("time");
-  const date = new Date(message.created_at * 1000);
-  time.dateTime = date.toISOString();
-  time.textContent = date.toLocaleString("zh-TW", {hour12: false});
+  time.dateTime = new Date(message.created_at * 1000).toISOString();
+  time.textContent = dateTime(message.created_at);
   const copy = document.createElement("button");
   copy.type = "button";
   copy.className = "copy-button";
-  copy.textContent = "複製文字";
-  copy.addEventListener("click", () => copyText(message.text));
+  copy.textContent = "複製";
+  copy.setAttribute("aria-label", `複製 ${message.sender} 的訊息`);
+  copy.addEventListener("click", () => copyText(message.text, "訊息已複製。"));
   heading.append(sender, time, copy);
   const body = document.createElement("p");
   body.className = "message-text";
   body.dir = "auto";
   body.textContent = message.text;
   article.append(heading, body);
-  conversation.append(article);
+  return article;
 }
 
 async function refreshText() {
@@ -96,21 +48,20 @@ async function refreshText() {
   refreshing = true;
   try {
     const query = new URLSearchParams({after: String(latestId), session});
-    const response = await fetch(`/api/text?${query}`, {signal: AbortSignal.timeout(10000)});
+    const response = await fetch(`/api/text?${query}`, {cache: "no-store", signal: AbortSignal.timeout(10000)});
     if (!response.ok) throw new Error("無法更新對話");
     const data = await response.json();
-    const atBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 80;
     const reset = session !== data.session;
     if (reset) conversation.querySelectorAll(".text-message").forEach(item => item.remove());
     for (const item of conversation.querySelectorAll(".text-message")) {
       if (Number(item.dataset.id) < data.oldest_id) item.remove();
     }
-    for (const message of data.messages) appendMessage(message);
+    // Messages arrive oldest-first; prepending each one leaves the newest on top.
+    for (const message of data.messages) conversation.prepend(messageElement(message, !reset && latestId > 0));
     $("#text-empty").hidden = data.latest_id > 0;
     latestId = data.latest_id;
     session = data.session;
-    if (atBottom || reset) conversation.scrollTop = conversation.scrollHeight;
-    $("#text-connection").textContent = "已連線 · 每 2 秒同步";
+    $("#text-connection").textContent = "已連線 · 自動同步";
   } catch (_) {
     $("#text-connection").textContent = "連線中斷 · 正在重試";
   } finally {
@@ -118,51 +69,51 @@ async function refreshText() {
   }
 }
 
-$("#text-link").value = new URL($("#text-link").value, window.location.origin).href;
-$("#copy-text-link").addEventListener("click", () => copyText($("#text-link").value, $("#text-link")));
-$("#refresh-text").addEventListener("click", refreshText);
-try { $("#text-sender").value = localStorage.getItem("lan-drop-sender") || ""; } catch (_) { /* Storage may be disabled. */ }
+try { senderInput.value = localStorage.getItem("lan-drop-sender") || document.body.dataset.sender || ""; }
+catch (_) { senderInput.value = document.body.dataset.sender || ""; }
+
 input.addEventListener("input", () => { $("#text-length").textContent = `${input.value.length.toLocaleString("zh-TW")} / 20,000`; });
+// PC (mouse/trackpad): Enter sends, Shift+Enter adds a line. Touch keyboards keep Enter as a newline.
+const desktop = window.matchMedia("(pointer: fine)").matches;
+if (desktop) $("#text-help-keys").textContent = "Enter 傳送；Shift + Enter 換行。";
 input.addEventListener("keydown", event => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+  if ((desktop && !event.shiftKey) || event.ctrlKey || event.metaKey) {
     event.preventDefault();
     $("#text-form").requestSubmit();
   }
 });
+
 $("#text-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (sending) return;
   const text = input.value;
   if (!text.trim()) { feedback("請先輸入要傳送的文字。", true); input.focus(); return; }
-  const sender = $("#text-sender").value.trim() || "訪客";
+  const sender = senderInput.value.trim() || "訪客";
   sending = true;
   $("#send-text").disabled = true;
-  $("#send-text").textContent = "傳送中…";
+  feedback("");
   try {
     const response = await fetch("/api/text", {
-      method: "POST", headers: {"Content-Type": "application/json", "X-Text-Token": token},
+      method: "POST", headers: {"Content-Type": "application/json", "X-Client-Token": token},
       body: JSON.stringify({text, sender}), signal: AbortSignal.timeout(10000)
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "傳送失敗，請稍後再試。");
     if (input.value === text) { input.value = ""; input.dispatchEvent(new Event("input")); }
     try { localStorage.setItem("lan-drop-sender", sender); } catch (_) { /* Storage may be disabled. */ }
-    feedback("文字已傳送，其他裝置會自動更新。");
     await refreshText();
+    input.focus();
   } catch (error) {
-    feedback(error.name === "TimeoutError" || error.name === "TypeError" ? "連線中斷，文字已保留；請先查看對話確認是否送達，再重試。" : error.message, true);
+    feedback(error.name === "TimeoutError" || error.name === "TypeError"
+      ? "連線中斷，文字已保留；請先查看對話確認是否送達，再重試。" : error.message, true);
   } finally {
     sending = false;
     $("#send-text").disabled = false;
-    $("#send-text").textContent = "傳送文字 ↑";
   }
 });
+
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshText(); });
-document.addEventListener("lan-drop:tab-change", event => {
-  if (event.detail === "text-transfer") {
-    conversation.scrollTop = conversation.scrollHeight;
-    refreshText();
-  }
-});
+document.addEventListener("lan-drop:tab", event => { if (event.detail === "text-transfer") refreshText(); });
 refreshText();
 setInterval(() => { if (!document.hidden) refreshText(); }, 2000);

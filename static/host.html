@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="admin-token" content="__ADMIN_TOKEN__">
+  <meta name="client-token" content="__CLIENT_TOKEN__">
+  <meta name="theme-color" content="#f5f6f8">
+  <title>區網快傳 · LAN DROP</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/host.js" type="module"></script>
+  <script src="/static/text.js" type="module"></script>
+</head>
+<body data-sender="主機">
+  <div class="shell host-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="區網快傳主機頁"><span class="brand-icon">↗</span><span>LAN DROP<span class="brand-sub">區網快傳 · 主機</span></span></a>
+      <div class="status"><span class="status-dot"></span><span id="connection">正在連線</span></div>
+    </header>
+    <div class="host-layout">
+      <aside class="panel qr-dock" aria-labelledby="dock-title">
+        <p class="eyebrow">手機、其他電腦，掃這裡。</p>
+        <h1 id="dock-title">區網快傳空間<span class="accent">。</span></h1>
+        <div class="dock-qr">
+          <img id="space-qr" alt="掃描 QR Code 開啟區網快傳空間" width="248" height="248" hidden>
+          <p id="space-qr-status" class="muted" role="status">正在產生 QR Code…</p>
+        </div>
+        <p class="dock-description">掃碼後可下載分享中的檔案、上傳檔案到這台電腦，也能互傳文字。</p>
+        <div class="link-row"><input id="space-link" class="share-link" readonly aria-label="區網快傳空間網址"><button id="copy-space" class="copy-button" type="button" disabled>複製</button></div>
+        <div class="dock-actions"><a id="open-space" class="text-button" target="_blank" rel="noopener" hidden>開啟空間 ↗</a><a id="save-space-qr" class="text-button" download="lan-drop-qr.svg" hidden>儲存 QR Code ↓</a></div>
+        <div class="setting"><label for="address">分享使用的區網 IP</label><select id="address" aria-describedby="address-help"></select><p id="address-help" class="hint">有多張網卡時，選擇與接收裝置相同網段的 IP。</p></div>
+        <ul class="dock-tips"><li>兩台裝置連上相同 Wi-Fi／區網</li><li>保持這台電腦喚醒、程式開啟</li><li>防火牆詢問時，允許私人網路連線</li></ul>
+      </aside>
+
+      <main class="host-main">
+        <div class="host-tabs" role="tablist" aria-label="快傳功能">
+          <button id="tab-files" type="button" role="tab" data-hash="files" aria-selected="true" aria-controls="file-transfer" tabindex="0">傳檔案 <span id="tab-file-count" class="tab-count"></span></button>
+          <button id="tab-text" type="button" role="tab" data-hash="text" aria-selected="false" aria-controls="text-transfer" tabindex="-1">傳文字</button>
+        </div>
+
+        <section id="file-transfer" role="tabpanel" aria-labelledby="tab-files">
+          <section class="panel add-panel" aria-labelledby="add-title">
+            <div class="section-heading"><span class="step">01</span><h2 id="add-title">加入要分享的檔案</h2>
+              <label class="expiry"><span>有效時間</span><select id="expiry"><option value="24">24 小時</option><option value="1">1 小時</option><option value="0">直到程式關閉</option></select></label>
+            </div>
+            <div class="add-grid">
+              <div class="add-drop">
+                <label class="dropzone" id="dropzone" for="file-input">
+                  <input type="file" id="file-input" multiple>
+                  <span class="upload-icon" aria-hidden="true">↑</span>
+                  <strong>拖曳檔案到這裡</strong>
+                  <span class="muted">或點擊選擇電腦中的檔案</span>
+                  <span class="drop-note">會複製一份到暫存區 · 超過 100 MB 建議改用路徑</span>
+                </label>
+                <div id="upload-status" class="upload-status" hidden>
+                  <div class="progress-label"><span id="upload-name"></span><span id="upload-percent">0%</span></div>
+                  <progress id="upload-progress" max="100" value="0" aria-label="檔案上傳進度"></progress>
+                  <button class="text-button" id="cancel-upload" type="button">取消上傳</button>
+                </div>
+              </div>
+              <div class="add-path">
+                <p id="large-hint" class="large-hint" role="status" aria-live="polite" hidden></p>
+                <label for="local-path">或貼上檔案／資料夾的完整路徑</label>
+                <div class="path-row"><input id="local-path" type="text" placeholder="C:\Users\你的名字\Downloads\影片.mp4" spellcheck="false" autocomplete="off" aria-describedby="path-help"><button id="share-path" class="path-button" type="button">分享路徑</button></div>
+                <p id="path-status" class="path-status" role="status" hidden>正在準備分享；資料夾較大時，打包需要一些時間…</p>
+                <p id="path-help" class="hint">直接讀取原檔、不複製，適合大檔案。資料夾會打包成 ZIP。<br>Windows：在檔案總管按住 Shift 右鍵 →「複製路徑」。Mac：Finder 選取後按 ⌥⌘C。</p>
+              </div>
+            </div>
+          </section>
+
+          <div class="section-heading list-heading"><span class="step">02</span><h2>分享中的檔案</h2><span class="count" id="share-count">0 個分享</span></div>
+          <div id="empty-state" class="panel empty-state"><div class="qr-placeholder" aria-hidden="true">▛ ▜<br>▙ ▟</div><h3>讓檔案開始旅行</h3><p>加入檔案後，每個檔案的 QR Code 與存放位置會出現在這裡。<br>區網裝置上傳的檔案也會列在這裡。</p></div>
+          <div id="shares" class="shares"></div>
+          <p class="hint upload-location">區網裝置上傳的檔案永久保存於：<span id="upload-location">正在讀取…</span></p>
+        </section>
+
+        <section id="text-transfer" role="tabpanel" aria-labelledby="tab-text" hidden>
+          __TEXT_PANEL__
+        </section>
+      </main>
+    </div>
+    <footer><span>LAN DROP <span class="footer-dot">/</span> 簡單分享，近在身邊。</span><span>僅在你的電腦與區網之間</span></footer>
+  </div>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <template id="share-template">
+    <article class="panel share-card">
+      <div class="share-qr"><img class="qr-image" alt="" width="148" height="148"><a class="save-qr text-button" download="share-qr.svg">儲存 QR ↓</a></div>
+      <div class="share-body">
+        <div class="file-heading"><h3 class="file-name"></h3><span class="kind-badge"></span></div>
+        <p class="file-meta"></p>
+        <div class="location"><span class="location-label"></span><code class="location-path"></code></div>
+        <div class="share-actions">
+          <button class="copy-button copy-link" type="button">複製下載網址</button>
+          <button class="copy-button copy-path" type="button">複製路徑</button>
+          <button class="copy-button reveal" type="button">開啟所在資料夾</button>
+          <button class="stop-button" type="button">停止分享</button>
+        </div>
+        <p class="expiry-note"></p>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

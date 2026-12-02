@@ -46,19 +46,19 @@ class ShareIntegrationTests(unittest.TestCase):
 
     def upload(self, data=b"test contents", name="測試 # & <report>.txt", hours=24):
         import json
-        status, _, body = self.request("POST", f"/api/files?name={quote(name)}&hours={hours}", data, admin=True)
+        status, _, body = self.request("POST", f"/api/host/files?name={quote(name)}&hours={hours}", data, admin=True)
         self.assertEqual(status, 201, body)
         return json.loads(body)
 
     def share_path(self, path, hours=24):
-        status, _, body = self.request("POST", "/api/path", json.dumps({"path": str(path), "hours": hours}).encode(), admin=True)
+        status, _, body = self.request("POST", "/api/host/path", json.dumps({"path": str(path), "hours": hours}).encode(), admin=True)
         self.assertEqual(status, 201, body)
         return json.loads(body)
 
     def lan_upload(self, data=b"from phone", name="手機照片.jpg"):
-        status, _, body = self.request("POST", "/api/uploads?name=" + quote(name), data,
+        status, _, body = self.request("POST", "/api/files?name=" + quote(name), data,
                                       headers={"Host": "192.168.1.42", "Origin": "http://192.168.1.42",
-                                               "X-Upload-Token": self.server.upload_token})
+                                               "X-Client-Token": self.server.client_token})
         self.assertEqual(status, 201, body)
         return json.loads(body)
 
@@ -73,9 +73,9 @@ class ShareIntegrationTests(unittest.TestCase):
         self.assertEqual(list(saved_path.parent.iterdir()), [saved_path])
         self.assertFalse((Path(self.temp.name) / item["token"]).exists())
         self.assertEqual(self.request("GET", "/download/" + item["token"])[2], payload)
-        self.assertIn(item, json.loads(self.request("GET", "/api/downloads")[2])["files"])
+        self.assertIn(item, json.loads(self.request("GET", "/api/files")[2])["files"])
         self.assertEqual(self.request("GET", "/download/" + item["token"], headers={"Range": "bytes=1048570-1048580"})[2], payload[1048570:1048581])
-        self.assertEqual(self.request("DELETE", "/api/files/" + item["token"], admin=True)[0], 200)
+        self.assertEqual(self.request("DELETE", "/api/host/files/" + item["token"], admin=True)[0], 200)
         self.assertEqual(saved_path.read_bytes(), payload)
         self.assertEqual(self.request("GET", "/download/" + item["token"])[0], 404)
         before = set(saved_path.parent.iterdir())
@@ -94,8 +94,8 @@ class ShareIntegrationTests(unittest.TestCase):
                 thread.start()
                 try:
                     conn = http.client.HTTPConnection("127.0.0.1", first.server_port, timeout=10)
-                    conn.request("POST", "/api/uploads?name=retained.txt", b"keep me",
-                                 {"X-Upload-Token": first.upload_token})
+                    conn.request("POST", "/api/files?name=retained.txt", b"keep me",
+                                 {"X-Client-Token": first.client_token})
                     response = conn.getresponse()
                     self.assertEqual(response.status, 201)
                     item = json.loads(response.read())
@@ -110,7 +110,7 @@ class ShareIntegrationTests(unittest.TestCase):
                 second = app.ShareServer(("127.0.0.1", 0), transient, [], saved)
                 try:
                     self.assertEqual(second.files, {})
-                    self.assertNotEqual(first.upload_token, second.upload_token)
+                    self.assertNotEqual(first.client_token, second.client_token)
                     self.assertEqual(saved_path.read_bytes(), b"keep me")
                 finally:
                     second.server_close()
@@ -142,45 +142,52 @@ class ShareIntegrationTests(unittest.TestCase):
             self.assertEqual(self.request("GET", "/download/" + item["token"])[0], 404)
             self.assertTrue(entry["path"].exists())
 
-    def test_download_page_has_upload_controls_and_keeps_admin_credentials_private(self):
+    def test_client_page_has_upload_controls_and_keeps_admin_credentials_private(self):
         lan = {"Host": "192.168.1.42"}
-        status, _, page = self.request("GET", "/downloads", headers=lan)
+        status, _, page = self.request("GET", "/space", headers=lan)
         self.assertEqual(status, 200)
-        self.assertIn(b'id="choose-upload"', page)
+        self.assertIn(b'id="dropzone"', page)
         self.assertIn(b'type="file"', page)
-        self.assertNotIn(b'href="/uploads"', page)
-        self.assertIn(self.server.upload_token.encode(), page)
+        self.assertIn(b'role="tablist"', page)
+        self.assertIn(b'aria-controls="text-transfer"', page)
+        self.assertIn(self.server.client_token.encode(), page)
         self.assertNotIn(self.server.admin_token.encode(), page)
-        self.assertNotIn(b"__UPLOAD_TOKEN__", page)
-        status, headers, body = self.request("GET", "/uploads", headers=lan)
-        self.assertEqual((status, headers["Location"], body), (302, "/downloads", b""))
-        self.assertEqual(self.request("GET", "/uploads.js", headers=lan)[0], 404)
+        self.assertNotIn(b"__", page)
+        for old, target in (("/downloads", "/space"), ("/uploads", "/space"), ("/text", "/space#text")):
+            status, headers, body = self.request("GET", old, headers=lan)
+            self.assertEqual((status, headers["Location"], body), (302, target, b""))
         self.assertEqual(self.request("HEAD", "/uploads", headers=lan)[2], b"")
-        public = self.request("GET", "/api/downloads", headers=lan)[2]
+        for name in ("common.js", "client.js", "text.js", "style.css"):
+            status, _, body = self.request("GET", "/static/" + name, headers=lan)
+            self.assertEqual(status, 200, name)
+            self.assertNotIn(self.server.admin_token.encode(), body)
+        for name in ("/static/host.html", "/static/app.py", "/uploads.js", "/downloads.js", "/style.css"):
+            self.assertEqual(self.request("GET", name, headers=lan)[0], 404, name)
+        public = self.request("GET", "/api/files", headers=lan)[2]
         self.assertNotIn(str(self.server.upload_storage).encode(), public)
-        admin = json.loads(self.request("GET", "/api/files", admin=True)[2])
+        admin = json.loads(self.request("GET", "/api/host/state", admin=True)[2])
         self.assertEqual(admin["upload_directory"], str(self.server.upload_storage))
 
     def test_public_upload_requires_its_own_token_and_same_origin(self):
         before = set(self.server.files)
         for headers in ({}, {"X-Admin-Token": self.server.admin_token},
-                        {"X-Upload-Token": "wrong"},
-                        {"X-Upload-Token": self.server.upload_token, "Origin": "http://other.example"}):
-            self.assertEqual(self.request("POST", "/api/uploads?name=bad.txt", b"bad", headers=headers)[0], 403)
+                        {"X-Client-Token": "wrong"},
+                        {"X-Client-Token": self.server.client_token, "Origin": "http://other.example"}):
+            self.assertEqual(self.request("POST", "/api/files?name=bad.txt", b"bad", headers=headers)[0], 403)
         self.assertEqual(before, set(self.server.files))
-        self.assertEqual(self.request("POST", "/api/files?name=bad.txt", b"bad",
-                                      headers={"X-Upload-Token": self.server.upload_token})[0], 403)
-        self.assertEqual(self.request("POST", "/api/uploads?name=bad%00.txt", b"bad",
-                                      headers={"X-Upload-Token": self.server.upload_token})[0], 400)
+        self.assertEqual(self.request("POST", "/api/host/files?name=bad.txt", b"bad",
+                                      headers={"X-Client-Token": self.server.client_token})[0], 403)
+        self.assertEqual(self.request("POST", "/api/files?name=bad%00.txt", b"bad",
+                                      headers={"X-Client-Token": self.server.client_token})[0], 400)
 
     def test_saved_upload_disk_full_and_write_failure_do_not_publish(self):
         before_files = set(self.server.files)
         before_paths = set(Path(self.saved.name).iterdir())
-        headers = {"X-Upload-Token": self.server.upload_token}
+        headers = {"X-Client-Token": self.server.client_token}
         with patch.object(app.shutil, "disk_usage", return_value=Mock(free=64 * 1024 * 1024)):
-            self.assertEqual(self.request("POST", "/api/uploads?name=full.txt", b"x", headers=headers)[0], 413)
+            self.assertEqual(self.request("POST", "/api/files?name=full.txt", b"x", headers=headers)[0], 413)
         with patch.object(app.Path, "rename", side_effect=OSError("disk error")):
-            self.assertEqual(self.request("POST", "/api/uploads?name=failed.txt", b"x", headers=headers)[0], 400)
+            self.assertEqual(self.request("POST", "/api/files?name=failed.txt", b"x", headers=headers)[0], 400)
         self.assertEqual(before_files, set(self.server.files))
         self.assertEqual(before_paths, set(Path(self.saved.name).iterdir()))
 
@@ -189,8 +196,8 @@ class ShareIntegrationTests(unittest.TestCase):
         before_files = set(self.server.files)
         before_paths = set(Path(self.saved.name).rglob("*"))
         sock = socket.create_connection(("127.0.0.1", self.server.server_port), timeout=10)
-        request = (f"POST /api/uploads?name=partial.txt HTTP/1.1\r\nHost: 192.168.1.42\r\n"
-                   f"X-Upload-Token: {self.server.upload_token}\r\nContent-Length: 10000000000\r\n\r\npartial").encode()
+        request = (f"POST /api/files?name=partial.txt HTTP/1.1\r\nHost: 192.168.1.42\r\n"
+                   f"X-Client-Token: {self.server.client_token}\r\nContent-Length: 10000000000\r\n\r\npartial").encode()
         with patch.object(app.shutil, "disk_usage", return_value=Mock(free=20 * 1024**3)):
             sock.sendall(request)
             sock.shutdown(socket.SHUT_WR)
@@ -214,7 +221,7 @@ class ShareIntegrationTests(unittest.TestCase):
             self.assertNotIn("fingerprint", item)
             self.assertEqual(before, set(Path(self.temp.name).iterdir()))
             self.assertEqual(self.request("GET", "/download/" + item["token"])[2], b"original data")
-            self.assertEqual(self.request("DELETE", "/api/files/" + item["token"], admin=True)[0], 200)
+            self.assertEqual(self.request("DELETE", "/api/host/files/" + item["token"], admin=True)[0], 200)
             self.assertEqual(source.read_bytes(), b"original data")
             self.assertEqual(self.request("GET", "/download/" + item["token"])[0], 404)
 
@@ -250,7 +257,7 @@ class ShareIntegrationTests(unittest.TestCase):
                 self.assertEqual(archive.read("資料 夾/子目錄/中文.txt"), b"zip contents")
                 self.assertIn("資料 夾/空目錄/", archive.namelist())
                 self.assertFalse(any(name.startswith("/") or ".." in name.split("/") for name in archive.namelist()))
-            self.request("DELETE", "/api/files/" + item["token"], admin=True)
+            self.request("DELETE", "/api/host/files/" + item["token"], admin=True)
             self.assertEqual(source.read_bytes(), b"zip contents")
 
     def test_folder_symlink_is_skipped(self):
@@ -270,16 +277,16 @@ class ShareIntegrationTests(unittest.TestCase):
 
     def test_path_requires_local_admin_and_rejects_invalid_input(self):
         data = json.dumps({"path": str(Path(__file__).resolve())}).encode()
-        self.assertEqual(self.request("POST", "/api/path", data)[0], 403)
-        self.assertEqual(self.request("POST", "/api/path", data, admin=True, headers={"Host": "192.168.1.42"})[0], 403)
-        self.assertEqual(self.request("POST", "/api/path", data, admin=True, headers={"Origin": "http://other.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/host/path", data)[0], 403)
+        self.assertEqual(self.request("POST", "/api/host/path", data, admin=True, headers={"Host": "192.168.1.42"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/host/path", data, admin=True, headers={"Origin": "http://other.example"})[0], 403)
         for path in ("relative.txt", "file://other.example/share/file.txt", "bad\x00name"):
             body = json.dumps({"path": path}).encode()
-            self.assertEqual(self.request("POST", "/api/path", body, admin=True)[0], 400)
+            self.assertEqual(self.request("POST", "/api/host/path", body, admin=True)[0], 400)
         body = json.dumps({"path": str(Path(self.temp.name) / "missing.txt")}).encode()
-        self.assertEqual(self.request("POST", "/api/path", body, admin=True)[0], 404)
-        self.assertEqual(self.request("POST", "/api/path", b"[]", admin=True)[0], 400)
-        self.assertEqual(self.request("POST", "/api/path", b"{}" * 10000, admin=True)[0], 400)
+        self.assertEqual(self.request("POST", "/api/host/path", body, admin=True)[0], 404)
+        self.assertEqual(self.request("POST", "/api/host/path", b"[]", admin=True)[0], 400)
+        self.assertEqual(self.request("POST", "/api/host/path", b"{}" * 10000, admin=True)[0], 400)
 
     def test_failed_folder_packaging_removes_partial_zip(self):
         with tempfile.TemporaryDirectory(prefix="lan-share-source-") as source_dir:
@@ -294,18 +301,23 @@ class ShareIntegrationTests(unittest.TestCase):
                 return original_error(handler, status, message)
             with patch.object(app, "create_folder_zip", side_effect=fail), patch.object(app.Handler, "error", record_response):
                 body = json.dumps({"path": source_dir}).encode()
-                self.assertEqual(self.request("POST", "/api/path", body, admin=True)[0], 403)
+                self.assertEqual(self.request("POST", "/api/host/path", body, admin=True)[0], 403)
             self.assertEqual(cleanup_at_response, [before])
             self.assertEqual(before, set(Path(self.temp.name).iterdir()))
 
     def test_management_is_local_and_authenticated(self):
-        self.assertEqual(self.request("GET", "/api/files")[0], 403)
-        self.assertEqual(self.request("GET", "/api/files", admin=True, headers={"Host": "attacker.example"})[0], 403)
-        self.assertEqual(self.request("DELETE", "/api/files/missing", admin=True, headers={"Origin": "http://attacker.example"})[0], 403)
+        self.assertEqual(self.request("GET", "/api/host/state")[0], 403)
+        self.assertEqual(self.request("GET", "/api/host/state", admin=True, headers={"Host": "attacker.example"})[0], 403)
+        self.assertEqual(self.request("DELETE", "/api/host/files/missing", admin=True, headers={"Origin": "http://attacker.example"})[0], 403)
         status, _, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(self.server.admin_token.encode(), body)
-        self.assertEqual(self.request("GET", "/", headers={"Host": "192.168.1.42"})[0], 403)
+        # LAN devices that open the bare address land on the client page, never the host page.
+        status, headers, body = self.request("GET", "/", headers={"Host": "192.168.1.42"})
+        self.assertEqual((status, headers["Location"]), (302, "/space"))
+        self.assertNotIn(self.server.admin_token.encode(), body)
+        self.assertEqual(self.request("POST", "/api/host/files/missing/reveal", admin=True,
+                                      headers={"Host": "192.168.1.42"})[0], 403)
 
     def test_binary_download_unicode_filename_and_escaped_page(self):
         payload = bytes(range(256)) * 8192
@@ -340,18 +352,19 @@ class ShareIntegrationTests(unittest.TestCase):
         from unittest.mock import patch
         item = self.upload()
         with patch.object(app.qrcode, "make", wraps=app.qrcode.make) as make:
-            status, headers, data = self.request("GET", f'/qr/{item["token"]}?host=192.168.1.42', admin=True)
+            status, headers, data = self.request("GET", f'/api/host/qr?host=192.168.1.42&token={item["token"]}', admin=True)
             self.assertEqual(status, 200)
             self.assertEqual(headers["Content-Type"], "image/svg+xml")
             self.assertTrue(ElementTree.fromstring(data).tag.endswith("svg"))
             make.assert_called_once()
             self.assertEqual(make.call_args.args[0], f'http://192.168.1.42:{self.server.server_port}/s/{item["token"]}')
-        self.assertEqual(self.request("GET", f'/qr/{item["token"]}?host=attacker.example', admin=True)[0], 400)
+        self.assertEqual(self.request("GET", f'/api/host/qr?host=attacker.example&token={item["token"]}', admin=True)[0], 400)
+        self.assertEqual(self.request("GET", "/api/host/qr?host=192.168.1.42&token=missing", admin=True)[0], 404)
 
     def test_revocation_expiry_and_path_traversal(self):
         item = self.upload(name="../../safe.txt")
         self.assertEqual(item["name"], "safe.txt")
-        self.assertEqual(self.request("DELETE", "/api/files/" + item["token"], admin=True)[0], 200)
+        self.assertEqual(self.request("DELETE", "/api/host/files/" + item["token"], admin=True)[0], 200)
         self.assertEqual(self.request("GET", "/download/" + item["token"])[0], 404)
         self.assertFalse((Path(self.temp.name) / item["token"]).exists())
         item = self.upload()
@@ -359,17 +372,17 @@ class ShareIntegrationTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/s/" + item["token"])[0], 404)
         self.assertFalse((Path(self.temp.name) / item["token"]).exists())
         self.assertEqual(self.request("GET", "/static/../../app.py")[0], 404)
-        self.assertEqual(self.request("POST", "/api/files?name=bad&hours=-1", b"x", admin=True)[0], 400)
+        self.assertEqual(self.request("POST", "/api/host/files?name=bad&hours=-1", b"x", admin=True)[0], 400)
 
     def test_public_download_space_lists_files_without_management_access(self):
         item = self.upload(b"space download", name='空間 <report> & "檔案".txt')
         lan = {"Host": "192.168.1.42"}
-        status, headers, page = self.request("GET", "/downloads", headers=lan)
+        status, headers, page = self.request("GET", "/space", headers=lan)
         self.assertEqual(status, 200)
         self.assertIn("text/html", headers["Content-Type"])
         self.assertNotIn(self.server.admin_token.encode(), page)
         self.assertNotIn(b"admin-token", page)
-        status, headers, body = self.request("GET", "/api/downloads", headers=lan)
+        status, headers, body = self.request("GET", "/api/files", headers=lan)
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
         data = json.loads(body)
@@ -377,21 +390,20 @@ class ShareIntegrationTests(unittest.TestCase):
         shared = next(file for file in data["files"] if file["token"] == item["token"])
         self.assertEqual(shared, item)
         self.assertNotIn("path", shared)
+        self.assertNotIn("location", shared)
         self.assertNotIn("fingerprint", shared)
         self.assertNotIn(self.server.admin_token.encode(), body)
+        self.assertNotIn(str(Path(self.temp.name)).encode(), body)
         self.assertEqual(self.request("GET", "/download/" + shared["token"], headers=lan)[2], b"space download")
         self.assertEqual(self.request("GET", "/s/" + shared["token"], headers=lan)[0], 200)
-        self.assertEqual(self.request("GET", "/api/files", headers=lan)[0], 403)
-        self.assertEqual(self.request("DELETE", "/api/files/" + shared["token"], headers=lan)[0], 403)
-        self.assertEqual(self.request("POST", "/api/files?name=no.txt", b"no", headers=lan)[0], 403)
-        status, _, script = self.request("GET", "/downloads.js", headers=lan)
-        self.assertEqual(status, 200)
-        self.assertNotIn(self.server.admin_token.encode(), script)
-        self.assertEqual(self.request("HEAD", "/downloads", headers=lan)[2], b"")
+        self.assertEqual(self.request("GET", "/api/host/state", headers=lan)[0], 403)
+        self.assertEqual(self.request("DELETE", "/api/host/files/" + shared["token"], headers=lan)[0], 403)
+        self.assertEqual(self.request("POST", "/api/host/files?name=no.txt", b"no", headers=lan)[0], 403)
+        self.assertEqual(self.request("HEAD", "/space", headers=lan)[2], b"")
 
     def test_download_space_empty_and_file_lifecycle(self):
         def listed_tokens():
-            status, _, body = self.request("GET", "/api/downloads")
+            status, _, body = self.request("GET", "/api/files")
             self.assertEqual(status, 200)
             return {file["token"] for file in json.loads(body)["files"]}
 
@@ -402,7 +414,7 @@ class ShareIntegrationTests(unittest.TestCase):
             revoked = self.upload(b"revoked")
             missing = self.upload(b"missing")
             self.server.files[expired["token"]]["expires_at"] = time.time() - 1
-            self.request("DELETE", "/api/files/" + revoked["token"], admin=True)
+            self.request("DELETE", "/api/host/files/" + revoked["token"], admin=True)
             self.server.files[missing["token"]]["path"].unlink()
             with tempfile.TemporaryDirectory(prefix="lan-share-space-") as source_dir:
                 source = Path(source_dir) / "source.txt"
@@ -417,23 +429,56 @@ class ShareIntegrationTests(unittest.TestCase):
             self.server.remove(folder["token"])
             self.assertEqual(listed_tokens(), set())
 
-    def test_download_space_qr_points_to_lan_space(self):
+    def test_space_qr_points_to_lan_client_page(self):
         with patch.object(app.qrcode, "make", wraps=app.qrcode.make) as make:
-            status, headers, data = self.request("GET", "/downloads/qr?host=192.168.1.42", admin=True)
+            status, headers, data = self.request("GET", "/api/host/qr?host=192.168.1.42", admin=True)
             self.assertEqual(status, 200)
             self.assertEqual(headers["Content-Type"], "image/svg+xml")
             self.assertTrue(ElementTree.fromstring(data).tag.endswith("svg"))
             make.assert_called_once()
-            self.assertEqual(make.call_args.args[0], f"http://192.168.1.42:{self.server.server_port}/downloads")
-        self.assertEqual(self.request("GET", "/downloads/qr?host=192.168.1.42")[0], 403)
-        self.assertEqual(self.request("GET", "/downloads/qr?host=attacker.example", admin=True)[0], 400)
-        self.assertEqual(self.request("GET", "/downloads/qr", admin=True)[0], 400)
+            self.assertEqual(make.call_args.args[0], f"http://192.168.1.42:{self.server.server_port}/space")
+        self.assertEqual(self.request("GET", "/api/host/qr?host=192.168.1.42")[0], 403)
+        self.assertEqual(self.request("GET", "/api/host/qr?host=attacker.example", admin=True)[0], 400)
+        self.assertEqual(self.request("GET", "/api/host/qr", admin=True)[0], 400)
+
+    def test_host_state_reports_location_for_every_kind(self):
+        def location(token):
+            files = json.loads(self.request("GET", "/api/host/state", admin=True)[2])["files"]
+            return next(file["location"] for file in files if file["token"] == token)
+
+        copy = self.upload(b"copy")
+        self.assertEqual(location(copy["token"]), str(Path(self.temp.name) / copy["token"]))
+        saved = self.lan_upload(b"phone", "相片.jpg")
+        self.assertEqual(location(saved["token"]), str(Path(self.saved.name) / saved["token"] / "相片.jpg"))
+        with tempfile.TemporaryDirectory(prefix="lan-share-location-") as source_dir:
+            source = Path(source_dir).resolve() / "a.txt"
+            source.write_bytes(b"a")
+            direct = self.share_path(source)
+            folder = self.share_path(source_dir)
+            self.assertEqual(location(direct["token"]), str(source))
+            self.assertEqual(location(folder["token"]), str(Path(source_dir).resolve()))
+            for item in (copy, saved, direct, folder):
+                self.server.remove(item["token"])
+
+    def test_reveal_opens_file_manager_for_shared_item_only(self):
+        item = self.upload(b"reveal me")
+        with patch.object(app, "reveal_in_file_manager") as reveal:
+            self.assertEqual(self.request("POST", f'/api/host/files/{item["token"]}/reveal', admin=True)[0], 200)
+            reveal.assert_called_once_with(str(Path(self.temp.name) / item["token"]))
+            self.assertEqual(self.request("POST", "/api/host/files/missing/reveal", admin=True)[0], 404)
+            self.assertEqual(self.request("POST", f'/api/host/files/{item["token"]}/reveal')[0], 403)
+            self.assertEqual(self.request("POST", f'/api/host/files/{item["token"]}/reveal',
+                                          headers={"X-Client-Token": self.server.client_token})[0], 403)
+            reveal.assert_called_once()
+        with patch.object(app, "reveal_in_file_manager", side_effect=OSError):
+            self.assertEqual(self.request("POST", f'/api/host/files/{item["token"]}/reveal', admin=True)[0], 500)
+        self.server.remove(item["token"])
 
     def test_interrupted_upload_does_not_publish_or_leave_copy(self):
         before_files = set(self.server.files)
         before_paths = set(Path(self.temp.name).iterdir())
         sock = socket.create_connection(("127.0.0.1", self.server.server_port), timeout=10)
-        request = (f"POST /api/files?name=partial.txt HTTP/1.1\r\nHost: 127.0.0.1:{self.server.server_port}\r\n"
+        request = (f"POST /api/host/files?name=partial.txt HTTP/1.1\r\nHost: 127.0.0.1:{self.server.server_port}\r\n"
                    f"X-Admin-Token: {self.server.admin_token}\r\nContent-Length: 10000\r\n\r\npartial").encode()
         sock.sendall(request)
         sock.shutdown(socket.SHUT_WR)

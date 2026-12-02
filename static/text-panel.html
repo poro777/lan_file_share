@@ -1,20 +1,22 @@
-<section class="panel text-share" aria-labelledby="text-share-title">
-  <h2 id="text-share-title">邀請另一台裝置</h2>
-  <p class="muted">連上相同 Wi-Fi／區網，開啟以下網址，就能共用這裡的對話。</p>
-  <div class="link-row"><input id="text-link" class="share-link" value="__TEXT_LINK__" readonly aria-label="文字快傳共用網址"><button id="copy-text-link" class="copy-button" type="button">複製網址</button></div>
-</section>
-<section class="panel conversation-panel" aria-labelledby="conversation-title">
-  <div class="section-heading"><h2 id="conversation-title">共用對話</h2><span id="text-connection" class="count" role="status">正在連線…</span><button id="refresh-text" class="copy-button" type="button">更新對話</button></div>
-  <div id="conversation" class="conversation" role="log" aria-label="所有裝置共用的對話" aria-live="polite" aria-relevant="additions text" tabindex="0">
-    <p id="text-empty" class="conversation-empty">尚未有文字。傳送第一則訊息，讓另一台裝置接收。</p>
-  </div>
-  <form id="text-form" class="text-form">
-    <div class="sender-row"><label for="text-sender">顯示名稱</label><input id="text-sender" type="text" maxlength="40" placeholder="例如：手機、Mac" autocomplete="nickname"></div>
-    <label for="text-input">要傳送的文字</label>
-    <textarea id="text-input" rows="5" maxlength="20000" placeholder="在這裡貼上文字或連結…" aria-describedby="text-help" required></textarea>
-    <div class="compose-actions"><span id="text-length" class="muted">0 / 20,000</span><button id="send-text" class="button primary" type="submit">傳送文字 ↑</button></div>
-    <p id="text-help" class="hint">Enter 換行；Ctrl／⌘ + Enter 傳送。對話每 2 秒更新，保留最近 200 則，程式關閉後清空。同區網可開啟此連結的人皆可讀取及傳送。</p>
-    <p id="text-feedback" class="text-feedback" role="status" aria-live="polite" hidden></p>
-  </form>
+<div class="text-layout">
+  <section class="panel compose-panel" aria-labelledby="compose-title">
+    <div class="section-heading"><h2 id="compose-title">傳送文字</h2><span id="text-connection" class="count" role="status">正在連線…</span></div>
+    <form id="text-form" class="text-form">
+      <textarea id="text-input" rows="4" maxlength="20000" placeholder="在這裡貼上文字、網址或程式碼…" aria-label="要傳送的文字" aria-describedby="text-help" required></textarea>
+      <div class="compose-actions">
+        <label class="sender-field"><span>顯示名稱</span><input id="text-sender" type="text" maxlength="40" placeholder="例如：手機、Mac" autocomplete="nickname"></label>
+        <span id="text-length" class="muted">0 / 20,000</span>
+        <button id="send-text" class="button primary" type="submit">傳送 ↑</button>
+      </div>
+      <p id="text-help" class="hint"><span id="text-help-keys">Enter 換行；Ctrl／⌘ + Enter 傳送。</span>所有連到這台主機的裝置共用同一段對話，保留最近 200 則，程式關閉後清空。</p>
+      <p id="text-feedback" class="text-feedback" role="status" aria-live="polite" hidden></p>
+    </form>
+  </section>
+  <section class="conversation-panel" aria-labelledby="conversation-title">
+    <h2 id="conversation-title" class="visually-hidden">共用對話（新的在上）</h2>
+    <div id="conversation" class="conversation" role="log" aria-label="所有裝置共用的對話，新訊息在最上方" aria-live="polite" aria-relevant="additions">
+      <p id="text-empty" class="conversation-empty">尚未有文字。傳送第一則訊息，讓另一台裝置接收。</p>
+    </div>
+  </section>
   <noscript><p class="muted">請啟用 JavaScript 以讀取及傳送文字。</p></noscript>
-</section>
+</div>
